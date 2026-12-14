@@ -1,0 +1,6 @@
+{
+  "name": "HyperClick Workbench",
+  "description": "Precision Windows Rust auto-clicker engineering workbench, live sub-millisecond timing simulator, SpeedAutoClicker teardown audit, and exportable zero-telemetry Rust crate generator.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

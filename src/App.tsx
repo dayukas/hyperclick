@@ -1,0 +1,132 @@
+import { useEffect, useState } from 'react';
+import { ControlStudioView } from './components/ControlStudioView';
+import { RustCrateView } from './components/RustCrateView';
+import { TopNav, type WorkbenchTab } from './components/TopNav';
+import { UpdateLocalAppModal } from './components/UpdateLocalAppModal';
+import {
+  DEFAULT_HYPERCLICK_CONFIG,
+  PRESET_PROFILES,
+  type HyperClickConfig,
+} from './core/types';
+import { downloadRustCrateZip } from './utils/exportZip';
+
+const STORAGE_KEY = 'hyperclick.workbench.config.v3';
+
+function loadInitialConfig(): HyperClickConfig {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return DEFAULT_HYPERCLICK_CONFIG;
+    const parsed = JSON.parse(raw) as Partial<HyperClickConfig>;
+    return { ...DEFAULT_HYPERCLICK_CONFIG, ...parsed };
+  } catch {
+    return DEFAULT_HYPERCLICK_CONFIG;
+  }
+}
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState<WorkbenchTab>('studio');
+  const [config, setConfig] = useState<HyperClickConfig>(loadInitialConfig);
+  const [selectedRustFile, setSelectedRustFile] = useState<string>('src/ui.rs');
+  const [isExporting, setIsExporting] = useState<boolean>(false);
+  const [isUpdateModalOpen, setIsUpdateModalOpen] = useState<boolean>(false);
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+    } catch {
+      // Ignore storage quota errors in restricted sandboxes
+    }
+  }, [config]);
+
+  const handleApplyPreset = (presetKey: string) => {
+    const preset = PRESET_PROFILES[presetKey];
+    if (!preset) return;
+    setConfig((prev) => ({
+      ...prev,
+      ...preset,
+    }));
+  };
+
+  const handleDownloadCrate = async () => {
+    setIsExporting(true);
+    setExportNotice(null);
+    try {
+      await downloadRustCrateZip(config);
+      setExportNotice('Exported hyperclick-rs.zip with your current Rust settings.');
+      window.setTimeout(() => setExportNotice(null), 4000);
+    } catch {
+      setExportNotice('Unable to bundle ZIP archive in this browser.');
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-[#09090b] text-slate-100 flex flex-col">
+      <TopNav
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        onDownloadCrate={handleDownloadCrate}
+        onOpenUpdateModal={() => setIsUpdateModalOpen(true)}
+        isExporting={isExporting}
+      />
+
+      {exportNotice && (
+        <div
+          role="status"
+          className="border-b border-emerald-900 bg-emerald-950/60 px-6 py-2.5 text-center text-xs font-medium text-emerald-300"
+        >
+          {exportNotice}
+        </div>
+      )}
+
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6">
+        {activeTab === 'studio' && (
+          <ControlStudioView
+            config={config}
+            onChange={setConfig}
+            onApplyPreset={handleApplyPreset}
+            onOpenRustSource={() => setActiveTab('crate')}
+          />
+        )}
+
+        {activeTab === 'crate' && (
+          <RustCrateView
+            config={config}
+            selectedFilePath={selectedRustFile}
+            onSelectFilePath={setSelectedRustFile}
+            onDownloadCrate={handleDownloadCrate}
+            onOpenUpdateModal={() => setIsUpdateModalOpen(true)}
+            isExporting={isExporting}
+          />
+        )}
+      </main>
+
+      <footer className="border-t border-zinc-900 bg-black">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-4 text-xs text-zinc-500 sm:px-6">
+          <span>HyperClick · Pure-Black Native Rust Auto-Clicker · Zero Telemetry</span>
+          <button
+            type="button"
+            onClick={() => setActiveTab(activeTab === 'studio' ? 'crate' : 'studio')}
+            className="text-zinc-400 hover:text-white underline-offset-4 hover:underline"
+          >
+            {activeTab === 'studio' ? 'Inspect Rust Source' : 'Back to Clicker Studio'}
+          </button>
+        </div>
+      </footer>
+
+      <UpdateLocalAppModal
+        isOpen={isUpdateModalOpen}
+        config={config}
+        onChangeGithubRepo={(repo) =>
+          setConfig((prev) => ({
+            ...prev,
+            githubRepo: repo,
+          }))
+        }
+        onClose={() => setIsUpdateModalOpen(false)}
+      />
+    </div>
+  );
+}
