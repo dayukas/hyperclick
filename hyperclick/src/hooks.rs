@@ -3,7 +3,6 @@ use crate::timer::optimize_hook_thread;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::sync::OnceLock;
 use windows::Win32::Foundation::{CloseHandle, HINSTANCE, LPARAM, LRESULT, WPARAM};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{
     CreateWaitableTimerExW, GetCurrentThreadId, SetWaitableTimer, WaitForSingleObject,
     CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, INFINITE, TIMER_ALL_ACCESS,
@@ -282,12 +281,20 @@ pub fn spawn_hook_thread(
             let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
             HOOK_THREAD_ID.store(GetCurrentThreadId(), Ordering::Release);
 
-            let hmod: Option<HINSTANCE> = GetModuleHandleW(None).ok().map(|m| HINSTANCE(m.0));
-            let kb_hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook_proc), hmod, 0).ok();
+            let kb_hook = SetWindowsHookExW(
+                WH_KEYBOARD_LL,
+                Some(keyboard_hook_proc),
+                HINSTANCE::default(),
+                0,
+            )
+            .ok();
             let mut ms_hook: Option<HHOOK> = HOOK_SHARED
                 .get()
                 .filter(|s| need_mouse_hook(s))
-                .and_then(|_| SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook_proc), hmod, 0).ok());
+                .and_then(|_| {
+                    SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook_proc), HINSTANCE::default(), 0)
+                        .ok()
+                });
 
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {
                 if msg.message == WM_APP_SYNC_HOOKS {
@@ -297,7 +304,7 @@ pub fn spawn_hook_thread(
                             ms_hook = SetWindowsHookExW(
                                 WH_MOUSE_LL,
                                 Some(mouse_hook_proc),
-                                hmod,
+                                HINSTANCE::default(),
                                 0,
                             )
                             .ok();

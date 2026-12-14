@@ -80,6 +80,8 @@ export function generatePowerShellUpdateScript(
   lines.push('  [System.IO.File]::WriteAllText($full, $text, $utf8NoBom)');
   lines.push('  Write-Host "  Updated $rel" -ForegroundColor DarkCyan');
   lines.push('}');
+  lines.push('foreach ($p in @("C:\\Program Files\\Rust stable GNU 1.100\\bin", "C:\\w64devkit\\bin")) { if ((Test-Path $p) -and -not ($env:Path -like "*$p*")) { $env:Path = "$p;$env:Path" } }');
+  lines.push('if (-not $env:RUSTFLAGS -and ((rustc -vV) -join "`n") -match "windows-gnu") { $env:RUSTFLAGS = "-C link-self-contained=yes" }');
   lines.push('cargo build --release');
   lines.push('if ($LASTEXITCODE -ne 0) { throw "cargo build --release failed" }');
   if (autoLaunch) {

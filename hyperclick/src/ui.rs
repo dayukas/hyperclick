@@ -282,12 +282,32 @@ impl HyperClickApp {
                 }
             }
 
-            let out = Command::new("cargo")
+            let mut child_path_parts: Vec<String> = Vec::new();
+            for candidate in [
+                r"C:\w64devkit\bin",
+                r"C:\Program Files\Rust stable GNU 1.100\bin",
+            ] {
+                if std::path::Path::new(candidate).is_dir() {
+                    child_path_parts.push(candidate.to_string());
+                }
+            }
+            if let Ok(existing) = std::env::var("PATH") {
+                if !existing.is_empty() {
+                    child_path_parts.push(existing);
+                }
+            }
+            let child_path = child_path_parts.join(";");
+
+            let mut cargo_cmd = Command::new("cargo");
+            cargo_cmd
                 .arg("build")
                 .arg("--release")
                 .current_dir(&crate_dir)
-                .creation_flags(CREATE_NO_WINDOW)
-                .output();
+                .creation_flags(CREATE_NO_WINDOW);
+            if !child_path.is_empty() {
+                cargo_cmd.env("PATH", &child_path);
+            }
+            let out = cargo_cmd.output();
 
             match out {
                 Ok(o) if o.status.success() && built_exe.is_file() => {

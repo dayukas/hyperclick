@@ -39,6 +39,8 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
 
   const cargoConfig = files.find((f) => f.path === '.cargo/config.toml')!.content;
   assert.ok(cargoConfig.includes('+crt-static'));
+  assert.ok(cargoConfig.includes('x86_64-pc-windows-gnu'));
+  assert.ok(cargoConfig.includes('link-self-contained=yes'));
 
   const cargo = files.find((f) => f.path === 'Cargo.toml')!.content;
   assert.ok(!cargo.includes('sentry'));
@@ -133,7 +135,7 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
   const hooksRs = files.find((f) => f.path === 'src/hooks.rs')!.content;
   assert.ok(hooksRs.includes('CachePaddedBool'));
   assert.ok(hooksRs.includes('optimize_hook_thread'));
-  assert.ok(hooksRs.includes('GetModuleHandleW'));
+  assert.ok(hooksRs.includes('HINSTANCE::default()'));
   assert.ok(hooksRs.includes('GetAsyncKeyState'));
   assert.ok(hooksRs.includes('hyperclick-async-poll'));
   assert.ok(hooksRs.includes('need_mouse_hook'));
