@@ -52,6 +52,16 @@ impl ClickButton {
             _ => Self::Left,
         }
     }
+
+    pub fn vk_code(self) -> u32 {
+        match self {
+            Self::Left => 0x01,
+            Self::Right => 0x02,
+            Self::Middle => 0x04,
+            Self::X1 => 0x05,
+            Self::X2 => 0x06,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -143,7 +153,7 @@ impl Default for HyperClickConfig {
             mode: ClickMode::TargetCps,
             target_cps: 1000,
             unlimited_anti_freeze: false,
-            duty_cycle_pct: 50,
+            duty_cycle_pct: 0,
             button: ClickButton::Left,
             click_type: ClickType::Single,
             position_mode: PositionMode::Cursor,
@@ -160,7 +170,7 @@ impl Default for HyperClickConfig {
             gaussian_jitter_enabled: false,
             jitter_std_dev_us: 120,
             anti_freeze_queue_limit: 24,
-            batch_size: 1,
+            batch_size: 16,
             ignore_timer_power_throttling: true,
             window_filter_enabled: false,
             window_filter_pattern: "Minecraft".to_string(),
@@ -269,6 +279,7 @@ impl HyperClickConfig {
         } else if cfg.unlimited_anti_freeze && cfg.mode == ClickMode::TargetCps {
             cfg.mode = ClickMode::MaxAntiFreeze;
         }
+        cfg.duty_cycle_pct = cfg.duty_cycle_pct.min(100);
         if cfg.source_dir.trim().is_empty() {
             cfg.source_dir = detect_source_dir();
         }
@@ -297,10 +308,10 @@ pub fn compute_click_wait_us(
     unlimited: bool,
 ) -> (f64, f64) {
     if unlimited {
-        return (0.0, 10.0);
+        return (0.0, 0.0);
     }
     let period_us = 1_000_000.0 / (target_cps.max(1) as f64);
-    let duty = (duty_cycle_pct.clamp(1, 99) as f64) / 100.0;
+    let duty = (duty_cycle_pct.min(100) as f64) / 100.0;
     let click_us = period_us * duty;
     let wait_us = period_us - click_us;
     (click_us, wait_us)
@@ -377,14 +388,14 @@ impl AtomicEngineConfig {
             fixed_y: AtomicI32::new(cfg.fixed_y),
             target_cps: AtomicU32::new(cfg.target_cps),
             unlimited_anti_freeze: AtomicBool::new(cfg.unlimited_anti_freeze),
-            duty_cycle_pct: AtomicU8::new(cfg.duty_cycle_pct),
+            duty_cycle_pct: AtomicU8::new(cfg.duty_cycle_pct.min(100)),
             esc_failsafe: AtomicBool::new(cfg.esc_failsafe),
             corner_failsafe: AtomicBool::new(cfg.corner_failsafe),
             sound_feedback: AtomicBool::new(cfg.sound_feedback),
             gaussian_jitter_enabled: AtomicBool::new(cfg.gaussian_jitter_enabled),
             jitter_std_dev_us: AtomicU64::new(cfg.jitter_std_dev_us),
             anti_freeze_queue_limit: AtomicU32::new(cfg.anti_freeze_queue_limit),
-            batch_size: AtomicU32::new(cfg.batch_size.max(1) as u32),
+            batch_size: AtomicU32::new(cfg.batch_size.clamp(1, 32) as u32),
             window_filter_enabled: AtomicBool::new(cfg.window_filter_enabled),
             click_limit_enabled: AtomicBool::new(cfg.click_limit_enabled),
             click_limit_count: AtomicU64::new(cfg.click_limit_count),
@@ -408,7 +419,7 @@ impl AtomicEngineConfig {
         self.unlimited_anti_freeze
             .store(cfg.unlimited_anti_freeze, Ordering::Release);
         self.duty_cycle_pct
-            .store(cfg.duty_cycle_pct, Ordering::Release);
+            .store(cfg.duty_cycle_pct.min(100), Ordering::Release);
         self.esc_failsafe
             .store(cfg.esc_failsafe, Ordering::Release);
         self.corner_failsafe
@@ -422,7 +433,7 @@ impl AtomicEngineConfig {
         self.anti_freeze_queue_limit
             .store(cfg.anti_freeze_queue_limit, Ordering::Release);
         self.batch_size
-            .store(cfg.batch_size.max(1) as u32, Ordering::Release);
+            .store(cfg.batch_size.clamp(1, 32) as u32, Ordering::Release);
         self.window_filter_enabled
             .store(cfg.window_filter_enabled, Ordering::Release);
         self.click_limit_enabled

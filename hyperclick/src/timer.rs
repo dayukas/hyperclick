@@ -7,13 +7,13 @@ use windows::Win32::System::SystemInformation::{
 };
 use windows::Win32::System::Threading::{
     CreateWaitableTimerExW, GetCurrentProcess, GetCurrentThread, ProcessPowerThrottling,
-    SetPriorityClass, SetProcessInformation, SetThreadAffinityMask, SetThreadInformation,
-    SetThreadPriority, SetThreadPriorityBoost, SetWaitableTimer, SwitchToThread,
-    ThreadPowerThrottling, WaitForSingleObject, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
-    HIGH_PRIORITY_CLASS, INFINITE, PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
-    PROCESS_POWER_THROTTLING_STATE, THREAD_POWER_THROTTLING_EXECUTION_SPEED,
-    THREAD_POWER_THROTTLING_STATE, THREAD_PRIORITY_HIGHEST, THREAD_PRIORITY_TIME_CRITICAL,
-    TIMER_ALL_ACCESS,
+    SetPriorityClass, SetProcessInformation, SetProcessWorkingSetSize, SetThreadAffinityMask,
+    SetThreadInformation, SetThreadPriority, SetThreadPriorityBoost, SetWaitableTimer,
+    SwitchToThread, ThreadPowerThrottling, WaitForSingleObject,
+    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, HIGH_PRIORITY_CLASS, INFINITE,
+    PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION, PROCESS_POWER_THROTTLING_STATE,
+    THREAD_POWER_THROTTLING_EXECUTION_SPEED, THREAD_POWER_THROTTLING_STATE,
+    THREAD_PRIORITY_TIME_CRITICAL, TIMER_ALL_ACCESS,
 };
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
@@ -23,10 +23,18 @@ type AvSetMmThreadCharacteristicsWFn = unsafe extern "system" fn(*const u16, *mu
 type AvSetMmThreadPriorityFn = unsafe extern "system" fn(isize, i32) -> i32;
 type AvRevertMmThreadCharacteristicsFn = unsafe extern "system" fn(isize) -> i32;
 
+type NtSetTimerResolutionFn = unsafe extern "system" fn(u32, u8, *mut u32) -> i32;
+type NtDelayExecutionFn = unsafe extern "system" fn(u8, *const i64) -> i32;
+
 struct AvrtApi {
     set_chars: AvSetMmThreadCharacteristicsWFn,
     set_prio: AvSetMmThreadPriorityFn,
     revert: AvRevertMmThreadCharacteristicsFn,
+}
+
+struct NtdllTimerApi {
+    set_timer_res: NtSetTimerResolutionFn,
+    delay_exec: NtDelayExecutionFn,
 }
 
 fn load_avrt() -> Option<&'static AvrtApi> {
@@ -72,6 +80,43 @@ fn load_avrt() -> Option<&'static AvrtApi> {
     .as_ref()
 }
 
+fn load_ntdll() -> Option<&'static NtdllTimerApi> {
+    static NTDLL: std::sync::OnceLock<Option<NtdllTimerApi>> = std::sync::OnceLock::new();
+    NTDLL
+        .get_or_init(|| {
+            #[link(name = "kernel32")]
+            extern "system" {
+                fn LoadLibraryA(lp_lib_file_name: *const u8) -> isize;
+                fn GetProcAddress(
+                    h_module: isize,
+                    lp_proc_name: *const u8,
+                ) -> *const std::ffi::c_void;
+            }
+            unsafe {
+                let module = LoadLibraryA(b"ntdll.dll\0".as_ptr());
+                if module == 0 {
+                    return None;
+                }
+                let p_set_res = GetProcAddress(module, b"NtSetTimerResolution\0".as_ptr());
+                let p_delay = GetProcAddress(module, b"NtDelayExecution\0".as_ptr());
+                if p_set_res.is_null() || p_delay.is_null() {
+                    return None;
+                }
+                Some(NtdllTimerApi {
+                    set_timer_res: std::mem::transmute::<
+                        *const std::ffi::c_void,
+                        NtSetTimerResolutionFn,
+                    >(p_set_res),
+                    delay_exec: std::mem::transmute::<
+                        *const std::ffi::c_void,
+                        NtDelayExecutionFn,
+                    >(p_delay),
+                })
+            }
+        })
+        .as_ref()
+}
+
 const AVRT_PRIORITY_HIGH: i32 = 1;
 
 pub struct ThreadLatencyGuard {
@@ -94,18 +139,28 @@ impl Drop for ThreadLatencyGuard {
 pub fn init_process_precision() {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        let _ = SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS);
+        let proc = GetCurrentProcess();
+        let _ = SetPriorityClass(proc, HIGH_PRIORITY_CLASS);
+        // Pin minimum 32 MB / max 128 MB working set so Windows avoids paging out the engine thread
+        let _ = SetProcessWorkingSetSize(proc, 32 * 1024 * 1024, 128 * 1024 * 1024);
+
         let state = PROCESS_POWER_THROTTLING_STATE {
             Version: 1,
             ControlMask: PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
             StateMask: 0,
         };
         let _ = SetProcessInformation(
-            GetCurrentProcess(),
+            proc,
             ProcessPowerThrottling,
             (&state as *const PROCESS_POWER_THROTTLING_STATE).cast(),
             std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
         );
+
+        // Request maximum 0.5 ms kernel timer resolution (5000 x 100ns units)
+        if let Some(nt) = load_ntdll() {
+            let mut actual_res: u32 = 0;
+            let _ = (nt.set_timer_res)(5000, 1, &mut actual_res);
+        }
     }
 }
 
@@ -133,7 +188,6 @@ fn find_best_p_core_mask() -> usize {
                 if proc_info.GroupCount > 0 {
                     let raw_mask = proc_info.GroupMask[0].Mask;
                     if raw_mask != 0 {
-                        // Prefer a non-zero core on the highest EfficiencyClass P-core
                         let non_zero_mask = raw_mask & !1usize;
                         let chosen = if non_zero_mask != 0 {
                             non_zero_mask & non_zero_mask.wrapping_neg()
@@ -176,13 +230,11 @@ pub fn optimize_engine_thread() -> ThreadLatencyGuard {
     unsafe {
         let thread = GetCurrentThread();
         disable_thread_eco_qos(thread);
-        let _ = SetThreadPriority(thread, THREAD_PRIORITY_HIGHEST);
-        // Eliminate OS dynamic priority boost jitter on wake
+        let _ = SetThreadPriority(thread, THREAD_PRIORITY_TIME_CRITICAL);
         let _ = SetThreadPriorityBoost(thread, true);
         let p_core_mask = find_best_p_core_mask();
         let _ = SetThreadAffinityMask(thread, p_core_mask);
 
-        // Enroll in Windows Multimedia Class Scheduler ("Games" profile) via dynamic avrt.dll
         let (mmcss_handle, revert_fn) = if let Some(avrt) = load_avrt() {
             let task_name: [u16; 6] = [b'G' as u16, b'a' as u16, b'm' as u16, b'e' as u16, b's' as u16, 0];
             let mut task_index: u32 = 0;
@@ -227,9 +279,10 @@ pub fn qpc_now() -> i64 {
     counter
 }
 
-/// Hardware QueryPerformanceCounter + High-Res WaitableTimer hybrid spin-tail timer.
+/// Hardware QPC + 0.5 ms NtDelayExecution / High-Res WaitableTimer hybrid spin-tail timer.
 pub struct QpcHybridTimer {
     handle: Option<HANDLE>,
+    nt_delay: Option<NtDelayExecutionFn>,
     freq: i64,
     sleep_threshold_ticks: i64,
     spin_ticks: i64,
@@ -251,12 +304,14 @@ impl QpcHybridTimer {
             )
             .ok()
         };
+        let nt_delay = load_ntdll().map(|api| api.delay_exec);
         let safe_freq = freq.max(1);
-        // Only pay WaitableTimer syscall overhead for waits > 1.25ms; shorter waits spin cleanly
-        let sleep_threshold_ticks = ((safe_freq as i128 * 1_250) / 1_000_000).max(1) as i64;
-        let spin_ticks = ((safe_freq as i128 * 750) / 1_000_000).max(1) as i64;
+        // Sleep via NtDelayExecution / WaitableTimer only for waits > 1.5 ms; spin-tail covers the final 850 us
+        let sleep_threshold_ticks = ((safe_freq as i128 * 1_500) / 1_000_000).max(1) as i64;
+        let spin_ticks = ((safe_freq as i128 * 850) / 1_000_000).max(1) as i64;
         Self {
             handle,
+            nt_delay,
             freq: safe_freq,
             sleep_threshold_ticks,
             spin_ticks,
@@ -291,8 +346,12 @@ impl QpcHybridTimer {
         if remaining > self.sleep_threshold_ticks {
             let sleep_ticks = remaining - self.spin_ticks;
             let sleep_100ns = ((sleep_ticks as i128 * 10_000_000) / self.freq as i128).max(1) as i64;
-            if let Some(handle) = self.handle {
-                let due = -sleep_100ns;
+            let due = -sleep_100ns;
+            if let Some(delay_fn) = self.nt_delay {
+                unsafe {
+                    let _ = delay_fn(0, &due);
+                }
+            } else if let Some(handle) = self.handle {
                 unsafe {
                     if SetWaitableTimer(handle, &due, 0, None, None, false).is_ok() {
                         let _ = WaitForSingleObject(handle, INFINITE);

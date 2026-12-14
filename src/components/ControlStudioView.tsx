@@ -10,7 +10,7 @@ import {
   ShieldCheck,
   Square,
 } from 'lucide-react';
-import { computeClickWaitUs, estimateDeliveredCps } from '../core/clickEngine';
+import { computeClickWaitUs, estimateDeliveredCps, formatDurationUs } from '../core/clickEngine';
 import {
   PRESET_PROFILES,
   type ClickButton,
@@ -275,7 +275,7 @@ export function ControlStudioView({
     { id: 'x2', label: 'Side X2' },
   ];
 
-  const quickCpsPresets = [20, 100, 500, 1000, 3000];
+  const quickCpsPresets = [10, 20, 100, 500, 1000, 3000];
 
   return (
     <section aria-labelledby="studio-heading" className="space-y-6">
@@ -858,12 +858,12 @@ export function ControlStudioView({
                       ...prev,
                       unlimitedAntiFreeze: e.target.checked,
                       mode: e.target.checked ? 'max_antifreeze' : 'target_cps',
-                      batchSize: e.target.checked ? 8 : 1,
+                      batchSize: e.target.checked ? Math.max(4, prev.batchSize || 16) : 16,
                     }))
                   }
                   className="h-4 w-4 accent-cyan-400"
                 />
-                <span>Unlimited (Anti-Freeze)</span>
+                <span>Unlimited (Tight Batch)</span>
               </label>
 
               <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-zinc-800 bg-[#09090b] px-3.5 py-2 text-xs text-zinc-200 hover:border-zinc-700">
@@ -883,55 +883,94 @@ export function ControlStudioView({
               </label>
             </div>
 
-            <div>
-              <div className="flex items-center justify-between gap-3 text-xs">
-                <label htmlFor="studio-duty-slider" className="font-medium text-zinc-300">
-                  Click Duty Cycle %
-                </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    aria-label="Click Duty Cycle percentage input"
-                    type="number"
-                    min={1}
-                    max={99}
-                    disabled={config.unlimitedAntiFreeze}
-                    value={config.dutyCyclePct}
-                    onChange={(e) => {
-                      const nextDuty = Math.max(1, Math.min(99, Number(e.target.value) || 50));
-                      onChange((prev) => ({
-                        ...prev,
-                        dutyCyclePct: nextDuty,
-                      }));
-                    }}
-                    className="w-16 rounded-md border border-zinc-800 bg-[#09090b] px-2 py-1 text-right font-mono text-xs text-white disabled:opacity-40"
-                  />
-                  <span className="font-mono text-zinc-400">%</span>
+            {config.unlimitedAntiFreeze ? (
+              <div>
+                <div className="flex items-center justify-between gap-3 text-xs">
+                  <label htmlFor="studio-batch-slider" className="font-medium text-zinc-300">
+                    SendInput Batch Pairs
+                  </label>
+                  <span className="font-mono text-cyan-400">{config.batchSize} pairs / call</span>
                 </div>
+                <input
+                  id="studio-batch-slider"
+                  type="range"
+                  min={1}
+                  max={32}
+                  step={1}
+                  value={Math.min(32, Math.max(1, config.batchSize))}
+                  onChange={(e) => {
+                    const nextBatch = Number(e.target.value);
+                    onChange((prev) => ({
+                      ...prev,
+                      batchSize: nextBatch,
+                    }));
+                  }}
+                  className="mt-2 w-full accent-cyan-400"
+                />
               </div>
-              <input
-                id="studio-duty-slider"
-                type="range"
-                min={1}
-                max={99}
-                step={1}
-                disabled={config.unlimitedAntiFreeze}
-                value={config.dutyCyclePct}
-                onChange={(e) => {
-                  const nextDuty = Number(e.target.value);
-                  onChange((prev) => ({
-                    ...prev,
-                    dutyCyclePct: nextDuty,
-                  }));
-                }}
-                className="mt-2 w-full accent-cyan-400 disabled:opacity-40"
-              />
-            </div>
+            ) : (
+              <div>
+                <div className="flex items-center justify-between gap-3 text-xs">
+                  <label htmlFor="studio-duty-slider" className="font-medium text-zinc-300">
+                    Click Duty Cycle %
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      aria-label="Click Duty Cycle percentage input"
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={config.dutyCyclePct}
+                      onChange={(e) => {
+                        const parsed = Number(e.target.value);
+                        const nextDuty = Number.isFinite(parsed)
+                          ? Math.max(0, Math.min(100, parsed))
+                          : 0;
+                        onChange((prev) => ({
+                          ...prev,
+                          dutyCyclePct: nextDuty,
+                        }));
+                      }}
+                      className="w-16 rounded-md border border-zinc-800 bg-[#09090b] px-2 py-1 text-right font-mono text-xs text-white"
+                    />
+                    <span className="font-mono text-zinc-400">%</span>
+                  </div>
+                </div>
+                <input
+                  id="studio-duty-slider"
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={1}
+                  value={config.dutyCyclePct}
+                  onChange={(e) => {
+                    const nextDuty = Number(e.target.value);
+                    onChange((prev) => ({
+                      ...prev,
+                      dutyCyclePct: nextDuty,
+                    }));
+                  }}
+                  className="mt-2 w-full accent-cyan-400"
+                />
+              </div>
+            )}
 
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-[#09090b] px-4 py-3 font-mono text-xs tabular-nums">
-              <span className="text-zinc-400">Click / Wait:</span>
-              <span className="font-semibold text-cyan-400" data-testid="click-wait-readout">
-                {timing.clickUs.toFixed(1)} µs / {timing.waitUs.toFixed(1)} µs
-              </span>
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-[#09090b] px-4 py-3 font-mono text-xs tabular-nums">
+                <span className="text-zinc-400">Click / Wait:</span>
+                <span className="font-semibold text-cyan-400" data-testid="click-wait-readout">
+                  {config.unlimitedAntiFreeze
+                    ? 'Atomic [DOWN+UP] (0 µs hold)'
+                    : config.dutyCyclePct === 0
+                      ? `Atomic 0 µs / ${formatDurationUs(timing.waitUs)}`
+                      : `${formatDurationUs(timing.clickUs)} / ${formatDurationUs(timing.waitUs)}`}
+                </span>
+              </div>
+              {!config.unlimitedAntiFreeze && config.targetCps > 500 && (
+                <p className="text-xs text-amber-400">
+                  Caution (&gt;500 CPS): very fast event queues may overwhelm older apps or games.
+                </p>
+              )}
             </div>
           </div>
         </div>

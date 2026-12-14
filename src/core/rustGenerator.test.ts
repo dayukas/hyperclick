@@ -52,7 +52,7 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
   assert.ok(cargo.includes('tray-icon = "0.19"'));
   assert.ok(cargo.includes('default-features = false'));
   assert.ok(cargo.includes('"glow"'));
-  assert.ok(cargo.includes('Win32_Graphics_Gdi'));
+  assert.ok(cargo.includes('Win32_System_LibraryLoader'));
   assert.ok(cargo.includes('Win32_System_SystemInformation'));
   assert.ok(cargo.includes('Win32_UI_HiDpi'));
   assert.ok(cargo.includes('Win32_Media'));
@@ -64,11 +64,16 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
   const timerRs = files.find((f) => f.path === 'src/timer.rs')!.content;
   assert.ok(timerRs.includes('DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2'));
   assert.ok(timerRs.includes('SetPriorityClass'));
+  assert.ok(timerRs.includes('SetProcessWorkingSetSize'));
+  assert.ok(timerRs.includes('NtSetTimerResolution'));
+  assert.ok(timerRs.includes('NtDelayExecution'));
+  assert.ok(timerRs.includes('THREAD_PRIORITY_TIME_CRITICAL'));
   assert.ok(timerRs.includes('GetLogicalProcessorInformationEx'));
   assert.ok(timerRs.includes('AvSetMmThreadCharacteristicsW'));
   assert.ok(timerRs.includes('LoadLibraryA'));
   assert.ok(timerRs.includes('GetProcAddress'));
   assert.ok(timerRs.includes('avrt.dll'));
+  assert.ok(timerRs.includes('ntdll.dll'));
   assert.ok(!timerRs.includes('#[link(name = "avrt")]'));
   assert.ok(!timerRs.includes('PROCESS_POWER_THROTTLING_VERSION'));
   assert.ok(timerRs.includes('Version: 1'));
@@ -87,6 +92,7 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
 
   const configRs = files.find((f) => f.path === 'src/config.rs')!.content;
   assert.ok(configRs.includes('pub struct AtomicEngineConfig'));
+  assert.ok(configRs.includes('pub fn vk_code'));
   assert.ok(configRs.includes('pub fn set_run_on_startup'));
   assert.ok(configRs.includes('Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Run\\0'));
   assert.ok(configRs.includes('pub esc_failsafe: bool'));
@@ -115,7 +121,8 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
   const engineRs = files.find((f) => f.path === 'src/engine.rs')!.content;
   assert.ok(engineRs.includes('Arc<AtomicEngineConfig>'));
   assert.ok(engineRs.includes('CacheAlignedU64'));
-  assert.ok(engineRs.includes('spin_until'));
+  assert.ok(engineRs.includes('reset_clicks'));
+  assert.ok(engineRs.includes('batch.clamp(1, 32)'));
   assert.ok(!engineRs.includes('is_foreground_responsive'));
   assert.ok(engineRs.includes('corner_failsafe.load(Ordering::Relaxed)'));
   assert.ok(engineRs.includes('ClickType::Hold'));
@@ -126,6 +133,9 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
   const hooksRs = files.find((f) => f.path === 'src/hooks.rs')!.content;
   assert.ok(hooksRs.includes('CachePaddedBool'));
   assert.ok(hooksRs.includes('optimize_hook_thread'));
+  assert.ok(hooksRs.includes('GetModuleHandleW'));
+  assert.ok(hooksRs.includes('GetAsyncKeyState'));
+  assert.ok(hooksRs.includes('hyperclick-async-poll'));
   assert.ok(hooksRs.includes('need_mouse_hook'));
   assert.ok(hooksRs.includes('WM_APP_SYNC_HOOKS'));
   assert.ok(hooksRs.includes('pub fn shutdown_hooks'));
@@ -143,17 +153,21 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
   const mainRs = files.find((f) => f.path === 'src/main.rs')!.content;
   assert.ok(mainRs.includes('cleanup_old_update_binary()'));
   assert.ok(mainRs.includes('config.esc_failsafe'));
-  assert.ok(mainRs.includes('448.0_f32, 636.0_f32'));
+  assert.ok(mainRs.includes('config.button.vk_code()'));
+  assert.ok(mainRs.includes('520.0_f32, 680.0_f32'));
 
   const uiRs = files.find((f) => f.path === 'src/ui.rs')!.content;
   assert.ok(uiRs.includes('Color32::from_rgb(9, 9, 11)'));
+  assert.ok(uiRs.includes('ScrollArea::vertical()'));
   assert.ok(uiRs.includes('ui.set_min_width(ui.available_width())'));
   assert.ok(uiRs.includes('fn draw_interactive_mouse(ui: &mut egui::Ui'));
   assert.ok(uiRs.includes('Self::draw_interactive_mouse(ui, &mut self.config.button)'));
   assert.ok(uiRs.includes('Stroke::new(1.0_f32'));
   assert.ok(uiRs.includes('Stroke::new(1.2_f32'));
   assert.ok(uiRs.includes('Choose Apps'));
+  assert.ok(uiRs.includes('0..=100'));
   assert.ok(uiRs.includes('Click Duty Cycle %'));
+  assert.ok(uiRs.includes('reset_clicks'));
   assert.ok(uiRs.includes('Esc Fail-Safe'));
   assert.ok(uiRs.includes('Corner (0,0) Fail-Safe'));
   assert.ok(uiRs.includes('Close X -> Tray'));

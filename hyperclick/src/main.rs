@@ -27,6 +27,7 @@ fn main() -> eframe::Result<()> {
         config.hotkey_is_mouse,
         config.trigger_mode,
         config.esc_failsafe,
+        config.button.vk_code(),
     );
 
     let atomic_cfg = Arc::new(AtomicEngineConfig::from_config(&config));
@@ -36,8 +37,9 @@ fn main() -> eframe::Result<()> {
 
     let native_options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
-            .with_inner_size([448.0_f32, 636.0_f32])
-            .with_resizable(false),
+            .with_inner_size([520.0_f32, 680.0_f32])
+            .with_min_inner_size([480.0_f32, 560.0_f32])
+            .with_resizable(true),
         ..Default::default()
     };
 

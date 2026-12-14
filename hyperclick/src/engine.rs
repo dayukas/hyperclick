@@ -26,6 +26,14 @@ pub struct EngineTelemetry {
     pub uipi_blocked: CacheAlignedBool,
 }
 
+impl EngineTelemetry {
+    #[inline]
+    pub fn reset_clicks(&self) {
+        self.total_clicks.0.store(0, Ordering::Relaxed);
+        self.live_cps.0.store(0, Ordering::Relaxed);
+    }
+}
+
 #[inline]
 fn sample_gaussian_us(base_us: u64, std_dev_us: u64) -> u64 {
     if std_dev_us == 0 || base_us == 0 {
@@ -35,10 +43,10 @@ fn sample_gaussian_us(base_us: u64, std_dev_us: u64) -> u64 {
     let u2 = fastrand::f64();
     let z = (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos();
     let clamped_z = z.clamp(-3.0, 3.0);
-    ((base_us as f64) + clamped_z * (std_dev_us as f64)).max(40.0).round() as u64
+    ((base_us as f64) + clamped_z * (std_dev_us as f64)).max(20.0).round() as u64
 }
 
-/// Lock-free QPC engine loop pinned to the best P-core with MMCSS boost and zero mutex contention.
+/// Lock-free QPC engine loop pinned to the best P-core with TIME_CRITICAL + MMCSS boost.
 pub fn spawn_engine_thread(
     cfg: Arc<AtomicEngineConfig>,
     shutdown: Arc<AtomicBool>,
@@ -57,7 +65,6 @@ pub fn spawn_engine_thread(
             let mut cycle_counter = 0u32;
 
             let max_lag_ticks = timer.us_to_ticks(4_000);
-            let unlimited_wait_ticks = timer.us_to_ticks(10);
             let mut next_tick = qpc_now();
             let mut cps_window_start = qpc_now();
             let mut cps_window_clicks = 0u64;
@@ -92,7 +99,7 @@ pub fn spawn_engine_thread(
                 let fast_path = unlimited || target_cps >= 500;
 
                 if cfg.corner_failsafe.load(Ordering::Relaxed)
-                    && (!fast_path || (cycle_counter & 15) == 0)
+                    && (!fast_path || (cycle_counter & 31) == 0)
                 {
                     let (cx, cy) = current_cursor_pos();
                     if cx <= 4 && cy <= 4 {
@@ -121,7 +128,7 @@ pub fn spawn_engine_thread(
                 }
 
                 if cfg.window_filter_enabled.load(Ordering::Relaxed)
-                    && (!unlimited || (cycle_counter & 15) == 0)
+                    && (!unlimited || (cycle_counter & 31) == 0)
                     && !window_filter.is_foreground_allowed()
                 {
                     guard.ensure_released();
@@ -139,7 +146,6 @@ pub fn spawn_engine_thread(
                 );
                 let fixed_opt = (pos_mode == PositionMode::Fixed).then_some(fixed_xy);
 
-                // Continuous Hold mode keeps button pressed cleanly until deactivated
                 if click_type == ClickType::Hold {
                     if !guard.is_pressed() {
                         if !guard.send_down(button, fixed_opt) {
@@ -159,10 +165,13 @@ pub fn spawn_engine_thread(
                 let std_dev_us = cfg.jitter_std_dev_us.load(Ordering::Relaxed);
                 let pulses_per_cycle = if click_type == ClickType::Double { 2 } else { 1 };
 
+                let mut used_atomic_fast_path = false;
+
                 let (dispatched, blocked) = match mode {
                     ClickMode::BackgroundHwnd => {
                         if let Some(hwnd) = find_target_hwnd(&cached_bg_title) {
                             post_background_click(hwnd, button, pulses_per_cycle, fixed_opt);
+                            used_atomic_fast_path = true;
                             (pulses_per_cycle as u64, false)
                         } else {
                             (0, false)
@@ -178,26 +187,26 @@ pub fn spawn_engine_thread(
                             } else {
                                 usize::MAX
                             };
-                            let count = batch.clamp(4, 16).min(remaining_cap);
+                            let count = batch.clamp(1, 32).min(remaining_cap);
                             let (sent, uipi) =
                                 guard.send_atomic_batch(button, count, pos_mode, fixed_xy);
-                            if sent < count && !uipi {
-                                cooperative_yield();
-                                std::thread::sleep(Duration::from_micros(120));
-                            } else if (cycle_counter & 31) == 0 {
-                                // Non-blocking SwitchToThread keeps cursor/desktop smooth with 0ms wait
+                            if (sent < count && !uipi) || (cycle_counter & 63) == 0 {
+                                // Non-blocking SwitchToThread yields only when queue fills or every 64 batches
                                 cooperative_yield();
                             }
+                            used_atomic_fast_path = true;
                             (sent as u64, uipi)
                         } else {
                             let (click_us, _) = compute_click_wait_us(target_cps, duty, false);
-                            if click_us < 150.0 || target_cps >= 1500 {
+                            // 0% duty cycle or ultra-high CPS sends [DOWN, UP] in a single atomic SendInput transition
+                            if duty == 0 || click_us < 25.0 || target_cps >= 2000 {
                                 let (sent, uipi) = guard.send_atomic_batch(
                                     button,
                                     pulses_per_cycle,
                                     pos_mode,
                                     fixed_xy,
                                 );
+                                used_atomic_fast_path = true;
                                 (sent as u64, uipi)
                             } else {
                                 let base_us = click_us.round() as u64;
@@ -217,7 +226,7 @@ pub fn spawn_engine_thread(
                                     guard.send_up(button, fixed_opt);
                                     fired += 1;
                                     if p + 1 < pulses_per_cycle {
-                                        timer.wait_until(qpc_now() + timer.us_to_ticks(250));
+                                        timer.wait_until(qpc_now() + timer.us_to_ticks(200));
                                     }
                                 }
                                 (fired, any_blocked)
@@ -238,36 +247,33 @@ pub fn spawn_engine_thread(
 
                 let now_qpc = qpc_now();
                 let elapsed_secs = timer.ticks_to_secs(now_qpc - cps_window_start);
-                if elapsed_secs >= 0.15 {
+                if elapsed_secs >= 0.10 {
                     let cps = ((cps_window_clicks as f64) / elapsed_secs).round() as u64;
                     telemetry.live_cps.0.store(cps, Ordering::Relaxed);
                     cps_window_start = now_qpc;
                     cps_window_clicks = 0;
                 }
 
-                if unlimited {
-                    next_tick += unlimited_wait_ticks;
-                    let after = qpc_now();
-                    if after >= next_tick {
-                        next_tick = after;
-                    } else {
-                        timer.spin_until(next_tick);
-                    }
-                } else {
-                    let (_, w) = compute_click_wait_us(target_cps, duty, false);
+                if !unlimited {
+                    let (c, w) = compute_click_wait_us(target_cps, duty, false);
+                    let target_wait_us = if used_atomic_fast_path { c + w } else { w };
                     let wait_us = if gaussian {
-                        sample_gaussian_us(w.round() as u64, std_dev_us)
+                        sample_gaussian_us(target_wait_us.round() as u64, std_dev_us)
                     } else {
-                        w.round() as u64
+                        target_wait_us.round() as u64
                     };
-                    next_tick += timer.us_to_ticks(wait_us);
-                    let after = qpc_now();
-                    if after > next_tick {
-                        if after - next_tick > max_lag_ticks {
-                            next_tick = after;
+                    if wait_us > 0 {
+                        next_tick += timer.us_to_ticks(wait_us);
+                        let after = qpc_now();
+                        if after > next_tick {
+                            if after - next_tick > max_lag_ticks {
+                                next_tick = after;
+                            }
+                        } else {
+                            timer.wait_until(next_tick);
                         }
                     } else {
-                        timer.wait_until(next_tick);
+                        next_tick = qpc_now();
                     }
                 }
             }

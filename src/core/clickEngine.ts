@@ -7,9 +7,17 @@ export interface ClickWaitBreakdown {
   modeLabel: string;
 }
 
+export function formatDurationUs(us: number): string {
+  if (us <= 0.05) return '0 µs';
+  if (us < 1_000) return `${us.toFixed(1)} µs`;
+  if (us < 1_000_000) return `${(us / 1_000).toFixed(2)} ms`;
+  if (us < 60_000_000) return `${(us / 1_000_000).toFixed(2)} s`;
+  return `${(us / 60_000_000).toFixed(2)} min`;
+}
+
 /**
  * Computes exact microsecond Click (DOWN->UP) and Wait (UP->next DOWN) durations
- * from CPS and Duty Cycle %, matching HyperClick's QPC timer readout.
+ * from CPS and Duty Cycle % (0-100%), matching HyperClick's QPC timer readout.
  */
 export function computeClickWaitUs(
   targetCps: number,
@@ -18,14 +26,14 @@ export function computeClickWaitUs(
 ): ClickWaitBreakdown {
   if (unlimitedAntiFreeze) {
     return {
-      periodUs: 10,
+      periodUs: 0,
       clickUs: 0,
-      waitUs: 10,
-      modeLabel: 'Zero-Hook Atomic Batch + SwitchToThread Guard',
+      waitUs: 0,
+      modeLabel: 'Zero-Sleep Atomic Batch + SwitchToThread Guard',
     };
   }
   const safeCps = Math.max(1, targetCps);
-  const clampedDuty = Math.min(99, Math.max(1, dutyCyclePct));
+  const clampedDuty = Math.min(100, Math.max(0, dutyCyclePct));
   const periodUs = 1_000_000 / safeCps;
   const clickUs = Number(((periodUs * clampedDuty) / 100).toFixed(1));
   const waitUs = Number((periodUs - clickUs).toFixed(1));
@@ -33,7 +41,7 @@ export function computeClickWaitUs(
     periodUs: Number(periodUs.toFixed(1)),
     clickUs,
     waitUs,
-    modeLabel: `${clampedDuty}% duty cycle`,
+    modeLabel: clampedDuty === 0 ? '0% atomic [DOWN+UP]' : `${clampedDuty}% duty cycle`,
   };
 }
 
@@ -47,8 +55,8 @@ export function estimateDeliveredCps(config: HyperClickConfig): number {
   const isUnlimited = config.unlimitedAntiFreeze || config.mode === 'max_antifreeze';
   const multiplier = config.clickType === 'double' ? 2 : 1;
   if (isUnlimited) {
-    const batch = Math.max(4, Math.min(16, config.batchSize));
-    return Number(Math.min(60000, batch * 4500).toFixed(0));
+    const batch = Math.max(1, Math.min(32, config.batchSize));
+    return Number(Math.min(120000, batch * 4500).toFixed(0));
   }
   return Math.min(10000, config.targetCps * multiplier);
 }

@@ -11,6 +11,10 @@ import {
 import { DEFAULT_HYPERCLICK_CONFIG } from './types';
 
 test('computeClickWaitUs calculates microsecond duty cycle split accurately', () => {
+  const atomicZero = computeClickWaitUs(1000, 0, false);
+  assert.equal(atomicZero.clickUs, 0);
+  assert.equal(atomicZero.waitUs, 1000);
+
   const split = computeClickWaitUs(1000, 50, false);
   assert.equal(split.periodUs, 1000);
   assert.equal(split.clickUs, 500);
@@ -21,9 +25,13 @@ test('computeClickWaitUs calculates microsecond duty cycle split accurately', ()
   assert.equal(quarter.clickUs, 500);
   assert.equal(quarter.waitUs, 1500);
 
-  const unlimited = computeClickWaitUs(1000, 50, true);
+  const fullHold = computeClickWaitUs(1000, 100, false);
+  assert.equal(fullHold.clickUs, 1000);
+  assert.equal(fullHold.waitUs, 0);
+
+  const unlimited = computeClickWaitUs(1000, 0, true);
   assert.equal(unlimited.clickUs, 0);
-  assert.equal(unlimited.waitUs, 10);
+  assert.equal(unlimited.waitUs, 0);
 });
 
 test('Gaussian jitter remains clamped within +/- 3 sigma', () => {
