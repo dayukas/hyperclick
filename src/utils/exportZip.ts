@@ -11,7 +11,11 @@ export async function downloadRustCrateZip(config: HyperClickConfig): Promise<vo
 
   const files = generateRustCrate(config);
   for (const file of files) {
-    root.file(file.path, file.content);
+    if (file.path === '.github/workflows/release.yml') {
+      zip.file(file.path, file.content);
+    } else {
+      root.file(file.path, file.content);
+    }
   }
 
   const blob = await zip.generateAsync({ type: 'blob' });

@@ -5,7 +5,21 @@ import path from 'path';
 import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
+  const dotfiles: Record<string, string> = {
+    'hyperclick/.cargo/config.toml': fs.readFileSync(
+      path.resolve(__dirname, 'hyperclick/.cargo/config.toml'),
+      'utf8'
+    ),
+    '.github/workflows/release.yml': fs.readFileSync(
+      path.resolve(__dirname, '.github/workflows/release.yml'),
+      'utf8'
+    ),
+  };
+
   return {
+    define: {
+      __HYPERCLICK_DOTFILES__: JSON.stringify(dotfiles),
+    },
     plugins: [
       react(),
       tailwindcss(),

@@ -1,0 +1,335 @@
+use crate::config::{TriggerMode, HYPERCLICK_EXTRA_INFO};
+use crate::timer::optimize_hook_thread;
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
+use std::sync::OnceLock;
+use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CallNextHookEx, DispatchMessageW, GetMessageW, PeekMessageW, PostThreadMessageW,
+    SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, HHOOK, KBDLLHOOKSTRUCT,
+    LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_APP,
+    WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_QUIT,
+    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN, WM_XBUTTONUP,
+};
+
+const WM_APP_SYNC_HOOKS: u32 = WM_APP + 1;
+
+#[repr(align(128))]
+struct CachePaddedBool(AtomicBool);
+
+struct HookShared {
+    active: CachePaddedBool,
+    trigger_mode_hold: AtomicBool,
+    esc_failsafe: AtomicBool,
+    hotkey_vk: AtomicU32,
+    hotkey_is_mouse: AtomicBool,
+    capturing_next: AtomicBool,
+    captured_ready: AtomicBool,
+    captured_vk: AtomicU32,
+    captured_is_mouse: AtomicBool,
+    picking_coord: AtomicBool,
+    picked_ready: AtomicBool,
+    picked_x: AtomicI32,
+    picked_y: AtomicI32,
+}
+
+static HOOK_SHARED: OnceLock<HookShared> = OnceLock::new();
+static HOOK_THREAD_ID: AtomicU32 = AtomicU32::new(0);
+
+#[inline(always)]
+fn need_mouse_hook(s: &HookShared) -> bool {
+    s.hotkey_is_mouse.load(Ordering::Acquire)
+        || s.capturing_next.load(Ordering::Acquire)
+        || s.picking_coord.load(Ordering::Acquire)
+}
+
+#[inline]
+fn request_hook_sync() {
+    let tid = HOOK_THREAD_ID.load(Ordering::Acquire);
+    if tid != 0 {
+        unsafe {
+            let _ = PostThreadMessageW(tid, WM_APP_SYNC_HOOKS, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+#[inline(always)]
+pub fn is_clicker_active() -> bool {
+    HOOK_SHARED
+        .get()
+        .map(|s| s.active.0.load(Ordering::Acquire))
+        .unwrap_or(false)
+}
+
+pub fn set_clicker_active(value: bool) {
+    if let Some(s) = HOOK_SHARED.get() {
+        s.active.0.store(value, Ordering::Release);
+    }
+}
+
+pub fn shutdown_hooks() {
+    set_clicker_active(false);
+    let tid = HOOK_THREAD_ID.swap(0, Ordering::AcqRel);
+    if tid != 0 {
+        unsafe {
+            let _ = PostThreadMessageW(tid, WM_QUIT, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+pub fn update_hook_binding(
+    vk: u32,
+    is_mouse: bool,
+    trigger_mode: TriggerMode,
+    esc_failsafe: bool,
+) {
+    if let Some(s) = HOOK_SHARED.get() {
+        s.hotkey_vk.store(vk, Ordering::Release);
+        s.hotkey_is_mouse.store(is_mouse, Ordering::Release);
+        s.trigger_mode_hold
+            .store(trigger_mode == TriggerMode::Hold, Ordering::Release);
+        s.esc_failsafe.store(esc_failsafe, Ordering::Release);
+        request_hook_sync();
+    }
+}
+
+pub fn begin_hotkey_capture() {
+    if let Some(s) = HOOK_SHARED.get() {
+        s.captured_ready.store(false, Ordering::Release);
+        s.capturing_next.store(true, Ordering::Release);
+        request_hook_sync();
+    }
+}
+
+pub fn poll_captured_hotkey() -> Option<(u32, bool, String)> {
+    let s = HOOK_SHARED.get()?;
+    if s.captured_ready.swap(false, Ordering::AcqRel) {
+        let vk = s.captured_vk.load(Ordering::Acquire);
+        let is_mouse = s.captured_is_mouse.load(Ordering::Acquire);
+        return Some((vk, is_mouse, format_vk_label(vk, is_mouse)));
+    }
+    None
+}
+
+pub fn begin_coord_pick() {
+    if let Some(s) = HOOK_SHARED.get() {
+        s.picked_ready.store(false, Ordering::Release);
+        s.picking_coord.store(true, Ordering::Release);
+        request_hook_sync();
+    }
+}
+
+pub fn poll_picked_coord() -> Option<(i32, i32)> {
+    let s = HOOK_SHARED.get()?;
+    if s.picked_ready.swap(false, Ordering::AcqRel) {
+        return Some((
+            s.picked_x.load(Ordering::Acquire),
+            s.picked_y.load(Ordering::Acquire),
+        ));
+    }
+    None
+}
+
+pub fn format_vk_label(vk: u32, is_mouse: bool) -> String {
+    if is_mouse {
+        return match vk {
+            0x01 => "LBUTTON".to_string(),
+            0x02 => "RBUTTON".to_string(),
+            0x04 => "MBUTTON".to_string(),
+            0x05 => "XBUTTON1".to_string(),
+            0x06 => "XBUTTON2".to_string(),
+            other => format!("MOUSE_0x{other:02X}"),
+        };
+    }
+    match vk {
+        0x14 => "CAPS_LOCK".to_string(),
+        0x20 => "SPACE".to_string(),
+        0x70..=0x7B => format!("F{}", vk - 0x6F),
+        0x30..=0x39 | 0x41..=0x5A => format!("{}", (vk as u8) as char),
+        other => format!("VK_0x{other:02X}"),
+    }
+}
+
+pub fn spawn_hook_thread(
+    vk: u32,
+    is_mouse: bool,
+    trigger_mode: TriggerMode,
+    esc_failsafe: bool,
+) {
+    let _ = HOOK_SHARED.set(HookShared {
+        active: CachePaddedBool(AtomicBool::new(false)),
+        trigger_mode_hold: AtomicBool::new(trigger_mode == TriggerMode::Hold),
+        esc_failsafe: AtomicBool::new(esc_failsafe),
+        hotkey_vk: AtomicU32::new(vk),
+        hotkey_is_mouse: AtomicBool::new(is_mouse),
+        capturing_next: AtomicBool::new(false),
+        captured_ready: AtomicBool::new(false),
+        captured_vk: AtomicU32::new(vk),
+        captured_is_mouse: AtomicBool::new(is_mouse),
+        picking_coord: AtomicBool::new(false),
+        picked_ready: AtomicBool::new(false),
+        picked_x: AtomicI32::new(0),
+        picked_y: AtomicI32::new(0),
+    });
+
+    std::thread::Builder::new()
+        .name("hyperclick-ll-hooks".to_string())
+        .spawn(move || unsafe {
+            optimize_hook_thread();
+            let mut msg = MSG::default();
+            // Create the thread message queue before publishing HOOK_THREAD_ID
+            let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
+            HOOK_THREAD_ID.store(GetCurrentThreadId(), Ordering::Release);
+
+            let kb_hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook_proc), None, 0).ok();
+            // Only hook WH_MOUSE_LL when a mouse hotkey, capture, or coord pick needs it.
+            // Keyboard hotkeys run with ZERO mouse-hook IPC overhead on SendInput!
+            let mut ms_hook: Option<HHOOK> = HOOK_SHARED
+                .get()
+                .filter(|s| need_mouse_hook(s))
+                .and_then(|_| SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook_proc), None, 0).ok());
+
+            while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                if msg.message == WM_APP_SYNC_HOOKS {
+                    if let Some(s) = HOOK_SHARED.get() {
+                        let want_mouse = need_mouse_hook(s);
+                        if want_mouse && ms_hook.is_none() {
+                            ms_hook =
+                                SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook_proc), None, 0).ok();
+                        } else if !want_mouse {
+                            if let Some(h) = ms_hook.take() {
+                                let _ = UnhookWindowsHookEx(h);
+                            }
+                        }
+                    }
+                    continue;
+                }
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+
+            if let Some(h) = kb_hook {
+                let _ = UnhookWindowsHookEx(h);
+            }
+            if let Some(h) = ms_hook {
+                let _ = UnhookWindowsHookEx(h);
+            }
+        })
+        .expect("failed to spawn low-level hook thread");
+}
+
+#[inline(always)]
+fn handle_trigger_edge(s: &HookShared, is_down: bool) {
+    if s.trigger_mode_hold.load(Ordering::Acquire) {
+        s.active.0.store(is_down, Ordering::Release);
+    } else if is_down {
+        let prev = s.active.0.load(Ordering::Acquire);
+        s.active.0.store(!prev, Ordering::Release);
+    }
+}
+
+unsafe extern "system" fn keyboard_hook_proc(
+    code: i32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    if code >= 0 {
+        if let Some(s) = HOOK_SHARED.get() {
+            let kb = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
+            let msg = wparam.0 as u32;
+            let is_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
+            let is_up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
+
+            // Esc cancels active Pick X/Y mode without stopping clicking unless Esc Fail-Safe is enabled
+            if is_down && kb.vkCode == 0x1B && s.picking_coord.swap(false, Ordering::AcqRel) {
+                request_hook_sync();
+                return CallNextHookEx(None, code, wparam, lparam);
+            }
+
+            // Optional ESC fail-safe (only stops clicking when enabled by the user)
+            if is_down
+                && kb.vkCode == 0x1B
+                && s.esc_failsafe.load(Ordering::Acquire)
+                && !s.capturing_next.load(Ordering::Acquire)
+            {
+                s.active.0.store(false, Ordering::Release);
+            }
+
+            if is_down && s.capturing_next.swap(false, Ordering::AcqRel) {
+                s.captured_vk.store(kb.vkCode, Ordering::Release);
+                s.captured_is_mouse.store(false, Ordering::Release);
+                s.hotkey_vk.store(kb.vkCode, Ordering::Release);
+                s.hotkey_is_mouse.store(false, Ordering::Release);
+                s.captured_ready.store(true, Ordering::Release);
+                request_hook_sync();
+                return CallNextHookEx(None, code, wparam, lparam);
+            }
+
+            if !s.hotkey_is_mouse.load(Ordering::Acquire)
+                && s.hotkey_vk.load(Ordering::Acquire) == kb.vkCode
+            {
+                if is_down {
+                    handle_trigger_edge(s, true);
+                } else if is_up {
+                    handle_trigger_edge(s, false);
+                }
+            }
+        }
+    }
+    CallNextHookEx(None, code, wparam, lparam)
+}
+
+unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code >= 0 {
+        if let Some(s) = HOOK_SHARED.get() {
+            let ms = &*(lparam.0 as *const MSLLHOOKSTRUCT);
+            let is_self_injected =
+                (ms.flags & LLMHF_INJECTED) != 0 && ms.dwExtraInfo == HYPERCLICK_EXTRA_INFO;
+
+            if !is_self_injected {
+                let msg = wparam.0 as u32;
+                let xbutton = (ms.mouseData >> 16) as u16;
+                let event_info: Option<(u32, bool)> = match msg {
+                    WM_LBUTTONDOWN => Some((0x01, true)),
+                    WM_LBUTTONUP => Some((0x01, false)),
+                    WM_RBUTTONDOWN => Some((0x02, true)),
+                    WM_RBUTTONUP => Some((0x02, false)),
+                    WM_MBUTTONDOWN => Some((0x04, true)),
+                    WM_MBUTTONUP => Some((0x04, false)),
+                    WM_XBUTTONDOWN if xbutton == 1 => Some((0x05, true)),
+                    WM_XBUTTONUP if xbutton == 1 => Some((0x05, false)),
+                    WM_XBUTTONDOWN if xbutton == 2 => Some((0x06, true)),
+                    WM_XBUTTONUP if xbutton == 2 => Some((0x06, false)),
+                    _ => None,
+                };
+
+                if let Some((vk, is_down)) = event_info {
+                    if is_down && s.picking_coord.swap(false, Ordering::AcqRel) {
+                        s.picked_x.store(ms.pt.x, Ordering::Release);
+                        s.picked_y.store(ms.pt.y, Ordering::Release);
+                        s.picked_ready.store(true, Ordering::Release);
+                        request_hook_sync();
+                        return CallNextHookEx(None, code, wparam, lparam);
+                    }
+
+                    if is_down && s.capturing_next.swap(false, Ordering::AcqRel) {
+                        s.captured_vk.store(vk, Ordering::Release);
+                        s.captured_is_mouse.store(true, Ordering::Release);
+                        s.hotkey_vk.store(vk, Ordering::Release);
+                        s.hotkey_is_mouse.store(true, Ordering::Release);
+                        s.captured_ready.store(true, Ordering::Release);
+                        request_hook_sync();
+                        return CallNextHookEx(None, code, wparam, lparam);
+                    }
+
+                    if s.hotkey_is_mouse.load(Ordering::Acquire)
+                        && s.hotkey_vk.load(Ordering::Acquire) == vk
+                    {
+                        handle_trigger_edge(s, is_down);
+                    }
+                }
+            }
+        }
+    }
+    CallNextHookEx(None, code, wparam, lparam)
+}

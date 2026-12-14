@@ -32,7 +32,9 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
   assert.ok(paths.includes('src/injector.rs'));
 
   const workflowYml = files.find((f) => f.path === '.github/workflows/release.yml')!.content;
+  assert.ok(workflowYml.includes('working-directory: hyperclick'));
   assert.ok(workflowYml.includes('cargo build --release --target x86_64-pc-windows-msvc'));
+  assert.ok(workflowYml.includes('hyperclick/dist/hyperclick.exe'));
   assert.ok(workflowYml.includes('softprops/action-gh-release@v2'));
 
   const cargoConfig = files.find((f) => f.path === '.cargo/config.toml')!.content;
@@ -40,10 +42,13 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
 
   const cargo = files.find((f) => f.path === 'Cargo.toml')!.content;
   assert.ok(!cargo.includes('sentry'));
-  assert.ok(cargo.includes('self_update = { version = "0.42"'));
-  assert.ok(cargo.includes('"native-tls"'));
-  assert.ok(cargo.includes('"archive-zip"'));
-  assert.ok(cargo.includes('"compression-zip-deflate"'));
+  assert.ok(cargo.includes('version = "0.8.2"'));
+  assert.ok(
+    cargo.includes(
+      'self_update = { version = "0.42", features = ["archive-zip", "compression-zip-deflate"] }'
+    )
+  );
+  assert.ok(!cargo.includes('"native-tls"'));
   assert.ok(cargo.includes('tray-icon = "0.19"'));
   assert.ok(cargo.includes('default-features = false'));
   assert.ok(cargo.includes('"glow"'));
@@ -83,9 +88,12 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
   const configRs = files.find((f) => f.path === 'src/config.rs')!.content;
   assert.ok(configRs.includes('pub struct AtomicEngineConfig'));
   assert.ok(configRs.includes('pub fn set_run_on_startup'));
+  assert.ok(configRs.includes('Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Run\\0'));
   assert.ok(configRs.includes('pub esc_failsafe: bool'));
   assert.ok(configRs.includes('pub github_repo: String'));
   assert.ok(configRs.includes('pub fn parse_github_repo'));
+  assert.ok(configRs.includes('pub fn resolve_crate_dir'));
+  assert.ok(configRs.includes('pub fn find_git_repo_root'));
   assert.ok(configRs.includes('pub fn detect_source_dir'));
   assert.ok(configRs.includes('pub fn cleanup_old_update_binary'));
   assert.ok(configRs.includes('ClickType::Double'));
@@ -154,6 +162,10 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
   assert.ok(uiRs.includes('Updates (GitHub / Local)'));
   assert.ok(uiRs.includes('Check for Updates'));
   assert.ok(uiRs.includes('Git Pull & Rebuild'));
+  assert.ok(uiRs.includes('resolve_crate_dir(&input_dir)'));
+  assert.ok(uiRs.includes('find_git_repo_root(&crate_dir)'));
+  assert.ok(uiRs.includes('hint_text(r"C:\\path\\to\\hyperclick")'));
+  assert.ok(uiRs.includes('.bin_name("hyperclick.exe")'));
   assert.ok(uiRs.includes('self_update::backends::github::Update::configure()'));
   assert.ok(uiRs.includes('.password(true)'));
   assert.ok(uiRs.includes('Reload TOML'));

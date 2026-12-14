@@ -1,0 +1,57 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod config;
+mod engine;
+mod hooks;
+mod injector;
+mod timer;
+mod tray;
+mod ui;
+mod window_filter;
+
+use config::{cleanup_old_update_binary, AtomicEngineConfig, HyperClickConfig};
+use engine::{spawn_engine_thread, EngineTelemetry};
+use hooks::spawn_hook_thread;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+use timer::init_process_precision;
+use ui::HyperClickApp;
+
+fn main() -> eframe::Result<()> {
+    init_process_precision();
+    cleanup_old_update_binary();
+    let config = HyperClickConfig::load_or_default("hyperclick.toml");
+
+    spawn_hook_thread(
+        config.hotkey_vk,
+        config.hotkey_is_mouse,
+        config.trigger_mode,
+        config.esc_failsafe,
+    );
+
+    let atomic_cfg = Arc::new(AtomicEngineConfig::from_config(&config));
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let telemetry = Arc::new(EngineTelemetry::default());
+    spawn_engine_thread(atomic_cfg.clone(), shutdown.clone(), telemetry.clone());
+
+    let native_options = eframe::NativeOptions {
+        viewport: eframe::egui::ViewportBuilder::default()
+            .with_inner_size([448.0_f32, 636.0_f32])
+            .with_resizable(false),
+        ..Default::default()
+    };
+
+    eframe::run_native(
+        "HyperClick",
+        native_options,
+        Box::new(move |cc| {
+            Ok(Box::new(HyperClickApp::new(
+                cc,
+                config,
+                atomic_cfg,
+                telemetry,
+                shutdown,
+            )))
+        }),
+    )
+}

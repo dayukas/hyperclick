@@ -96,23 +96,28 @@ export const UpdateLocalAppModal = memo(function UpdateLocalAppModal({
     setSyncing(true);
     setSyncStatus(null);
     try {
+      let repoRoot: FsDirectoryHandleLike | null = null;
       let targetRoot = await win.showDirectoryPicker({ mode: 'readwrite' });
 
-      // If user selected parent folder containing `hyperclick/Cargo.toml`, step into `hyperclick`
+      // If user selected repo root containing `hyperclick/Cargo.toml`, step into `hyperclick`
       try {
         await targetRoot.getFileHandle('Cargo.toml');
       } catch {
         try {
           const nested = await targetRoot.getDirectoryHandle('hyperclick');
           await nested.getFileHandle('Cargo.toml');
+          repoRoot = targetRoot;
           targetRoot = nested;
         } catch {
           // Use selected directory directly
         }
       }
 
+      const syncableFiles = files.filter((file) => file.path !== '.github/workflows/release.yml');
+      const workflowFile = files.find((file) => file.path === '.github/workflows/release.yml');
+
       const existing: Record<string, string | undefined> = {};
-      for (const file of files) {
+      for (const file of syncableFiles) {
         try {
           const { dir, fileName } = await resolveTargetDir(targetRoot, file.path, false);
           const fh = await dir.getFileHandle(fileName);
@@ -123,7 +128,7 @@ export const UpdateLocalAppModal = memo(function UpdateLocalAppModal({
         }
       }
 
-      const plan = planFolderSyncFiles(existing, files, overwriteConfig);
+      const plan = planFolderSyncFiles(existing, syncableFiles, overwriteConfig);
       let written = 0;
       let skippedUnchanged = 0;
       let skippedConfig = 0;
@@ -145,11 +150,35 @@ export const UpdateLocalAppModal = memo(function UpdateLocalAppModal({
         written += 1;
       }
 
+      if (repoRoot && workflowFile) {
+        try {
+          const { dir, fileName } = await resolveTargetDir(repoRoot, workflowFile.path, true);
+          let prevWorkflow: string | undefined;
+          try {
+            const existingHandle = await dir.getFileHandle(fileName);
+            prevWorkflow = await (await existingHandle.getFile()).text();
+          } catch {
+            prevWorkflow = undefined;
+          }
+          if (prevWorkflow !== workflowFile.content) {
+            const fh = await dir.getFileHandle(fileName, { create: true });
+            const writable = await fh.createWritable();
+            await writable.write(workflowFile.content);
+            await writable.close();
+            written += 1;
+          } else {
+            skippedUnchanged += 1;
+          }
+        } catch {
+          // Ignore if workflow write is skipped
+        }
+      }
+
       setSyncStatus({
         kind: 'success',
         text: `Synced ${written} ${written === 1 ? 'file' : 'files'} (${skippedUnchanged} unchanged${
           skippedConfig > 0 ? ', hyperclick.toml preserved' : ''
-        }). Click "Rebuild & Relaunch" inside HyperClick or run cargo build --release.`,
+        }). Click "Git Pull & Rebuild" inside HyperClick or run cargo build --release.`,
       });
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
@@ -349,7 +378,7 @@ export const UpdateLocalAppModal = memo(function UpdateLocalAppModal({
               <div className="rounded-lg border border-zinc-800/80 bg-[#111114] p-2.5">
                 <p className="font-medium text-zinc-200">Direct .exe Self-Update</p>
                 <p className="mt-1">
-                  Push a tag like <code className="font-mono text-zinc-300">v0.8.1</code> to trigger{' '}
+                  Push a tag like <code className="font-mono text-zinc-300">v0.8.2</code> to trigger{' '}
                   <code className="font-mono text-zinc-300">.github/workflows/release.yml</code>. Network calls only happen on{' '}
                   <code className="font-mono text-zinc-300">Check for Updates</code>.
                 </p>

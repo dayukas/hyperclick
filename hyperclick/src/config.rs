@@ -1,0 +1,441 @@
+use serde::{Deserialize, Serialize};
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicU8, Ordering};
+use std::sync::RwLock;
+use windows::core::PCWSTR;
+use windows::Win32::System::Registry::{
+    RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
+    KEY_SET_VALUE, REG_SZ,
+};
+
+pub const HYPERCLICK_EXTRA_INFO: usize = 0x4859_5045_5243_4C4B;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[repr(u8)]
+pub enum ClickMode {
+    TargetCps = 0,
+    MaxAntiFreeze = 1,
+    BackgroundHwnd = 2,
+}
+
+impl ClickMode {
+    pub fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::MaxAntiFreeze,
+            2 => Self::BackgroundHwnd,
+            _ => Self::TargetCps,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[repr(u8)]
+pub enum ClickButton {
+    Left = 0,
+    Right = 1,
+    Middle = 2,
+    X1 = 3,
+    X2 = 4,
+}
+
+impl ClickButton {
+    pub fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::Right,
+            2 => Self::Middle,
+            3 => Self::X1,
+            4 => Self::X2,
+            _ => Self::Left,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[repr(u8)]
+pub enum ClickType {
+    Single = 0,
+    Double = 1,
+    Hold = 2,
+}
+
+impl ClickType {
+    pub fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::Double,
+            2 => Self::Hold,
+            _ => Self::Single,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[repr(u8)]
+pub enum PositionMode {
+    Cursor = 0,
+    Fixed = 1,
+}
+
+impl PositionMode {
+    pub fn from_u8(v: u8) -> Self {
+        if v == 1 {
+            Self::Fixed
+        } else {
+            Self::Cursor
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TriggerMode {
+    Toggle,
+    Hold,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HyperClickConfig {
+    pub profile_name: String,
+    pub mode: ClickMode,
+    pub target_cps: u32,
+    pub unlimited_anti_freeze: bool,
+    pub duty_cycle_pct: u8,
+    pub button: ClickButton,
+    pub click_type: ClickType,
+    pub position_mode: PositionMode,
+    pub fixed_x: i32,
+    pub fixed_y: i32,
+    pub trigger_mode: TriggerMode,
+    pub hotkey_label: String,
+    pub hotkey_vk: u32,
+    pub hotkey_is_mouse: bool,
+    pub esc_failsafe: bool,
+    pub corner_failsafe: bool,
+    pub always_on_top: bool,
+    pub sound_feedback: bool,
+    pub gaussian_jitter_enabled: bool,
+    pub jitter_std_dev_us: u64,
+    pub anti_freeze_queue_limit: u32,
+    pub batch_size: usize,
+    pub ignore_timer_power_throttling: bool,
+    pub window_filter_enabled: bool,
+    pub window_filter_pattern: String,
+    pub selected_apps: Vec<String>,
+    pub target_hwnd_title: String,
+    pub click_limit_enabled: bool,
+    pub click_limit_count: u64,
+    pub run_on_startup: bool,
+    pub minimize_to_tray: bool,
+    pub source_dir: String,
+    pub github_repo: String,
+}
+
+impl Default for HyperClickConfig {
+    fn default() -> Self {
+        Self {
+            profile_name: "Ultra 1,000 CPS".to_string(),
+            mode: ClickMode::TargetCps,
+            target_cps: 1000,
+            unlimited_anti_freeze: false,
+            duty_cycle_pct: 50,
+            button: ClickButton::Left,
+            click_type: ClickType::Single,
+            position_mode: PositionMode::Cursor,
+            fixed_x: 960,
+            fixed_y: 540,
+            trigger_mode: TriggerMode::Hold,
+            hotkey_label: "XBUTTON2".to_string(),
+            hotkey_vk: 0x06,
+            hotkey_is_mouse: true,
+            esc_failsafe: false,
+            corner_failsafe: false,
+            always_on_top: false,
+            sound_feedback: true,
+            gaussian_jitter_enabled: false,
+            jitter_std_dev_us: 120,
+            anti_freeze_queue_limit: 24,
+            batch_size: 1,
+            ignore_timer_power_throttling: true,
+            window_filter_enabled: false,
+            window_filter_pattern: "Minecraft".to_string(),
+            selected_apps: vec![],
+            target_hwnd_title: "Notepad".to_string(),
+            click_limit_enabled: false,
+            click_limit_count: 5000,
+            run_on_startup: false,
+            minimize_to_tray: false,
+            source_dir: "".to_string(),
+            github_repo: "".to_string(),
+        }
+    }
+}
+
+pub fn parse_github_repo(input: &str) -> Option<(String, String)> {
+    let trimmed = input
+        .trim()
+        .trim_end_matches('/')
+        .trim_end_matches(".git");
+    let without_prefix = trimmed
+        .strip_prefix("https://github.com/")
+        .or_else(|| trimmed.strip_prefix("http://github.com/"))
+        .or_else(|| trimmed.strip_prefix("github.com/"))
+        .unwrap_or(trimmed);
+    let mut parts = without_prefix.split('/').filter(|s| !s.is_empty());
+    let owner = parts.next()?.trim();
+    let repo = parts.next()?.trim();
+    if owner.is_empty() || repo.is_empty() {
+        return None;
+    }
+    Some((owner.to_string(), repo.to_string()))
+}
+
+fn is_hyperclick_crate_dir(dir: &Path) -> bool {
+    let manifest = dir.join("Cargo.toml");
+    if !manifest.is_file() {
+        return false;
+    }
+    fs::read_to_string(manifest)
+        .map(|txt| txt.contains("name = \"hyperclick\""))
+        .unwrap_or(false)
+}
+
+pub fn resolve_crate_dir(dir: &Path) -> Option<PathBuf> {
+    if is_hyperclick_crate_dir(dir) {
+        return Some(dir.to_path_buf());
+    }
+    let nested = dir.join("hyperclick");
+    if is_hyperclick_crate_dir(&nested) {
+        return Some(nested);
+    }
+    None
+}
+
+pub fn find_git_repo_root(start: &Path) -> Option<PathBuf> {
+    let mut cur = Some(start);
+    while let Some(dir) = cur {
+        if dir.join(".git").exists() {
+            return Some(dir.to_path_buf());
+        }
+        cur = dir.parent();
+    }
+    None
+}
+
+pub fn detect_source_dir() -> String {
+    if let Ok(cwd) = env::current_dir() {
+        if let Some(found) = resolve_crate_dir(&cwd) {
+            return found.to_string_lossy().to_string();
+        }
+    }
+    if let Ok(exe) = env::current_exe() {
+        let mut dir = exe.parent();
+        for _ in 0..6 {
+            if let Some(d) = dir {
+                if let Some(found) = resolve_crate_dir(d) {
+                    return found.to_string_lossy().to_string();
+                }
+                dir = d.parent();
+            } else {
+                break;
+            }
+        }
+    }
+    String::new()
+}
+
+pub fn cleanup_old_update_binary() {
+    if let Ok(exe) = env::current_exe() {
+        let old = exe.with_file_name("hyperclick.old.exe");
+        if old.exists() {
+            let _ = fs::remove_file(old);
+        }
+    }
+}
+
+impl HyperClickConfig {
+    pub fn load_or_default(path: impl AsRef<Path>) -> Self {
+        let mut cfg: Self = match fs::read_to_string(path) {
+            Ok(raw) => toml::from_str(&raw).unwrap_or_default(),
+            Err(_) => Self::default(),
+        };
+        if cfg.mode == ClickMode::MaxAntiFreeze && !cfg.unlimited_anti_freeze {
+            cfg.mode = ClickMode::TargetCps;
+        } else if cfg.unlimited_anti_freeze && cfg.mode == ClickMode::TargetCps {
+            cfg.mode = ClickMode::MaxAntiFreeze;
+        }
+        if cfg.source_dir.trim().is_empty() {
+            cfg.source_dir = detect_source_dir();
+        }
+        cfg
+    }
+
+    pub fn save_toml(&self, path: impl AsRef<Path>) -> std::io::Result<()> {
+        let serialized = toml::to_string_pretty(self)
+            .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
+        fs::write(path, serialized)
+    }
+
+    pub fn click_wait_us(&self) -> (f64, f64) {
+        compute_click_wait_us(
+            self.target_cps,
+            self.duty_cycle_pct,
+            self.unlimited_anti_freeze || self.mode == ClickMode::MaxAntiFreeze,
+        )
+    }
+}
+
+#[inline(always)]
+pub fn compute_click_wait_us(
+    target_cps: u32,
+    duty_cycle_pct: u8,
+    unlimited: bool,
+) -> (f64, f64) {
+    if unlimited {
+        return (0.0, 10.0);
+    }
+    let period_us = 1_000_000.0 / (target_cps.max(1) as f64);
+    let duty = (duty_cycle_pct.clamp(1, 99) as f64) / 100.0;
+    let click_us = period_us * duty;
+    let wait_us = period_us - click_us;
+    (click_us, wait_us)
+}
+
+pub fn set_run_on_startup(enable: bool) {
+    let subkey: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Run\0"
+        .encode_utf16()
+        .collect();
+    let val_name: Vec<u16> = "HyperClick\0".encode_utf16().collect();
+    unsafe {
+        let mut hkey = HKEY::default();
+        if RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            PCWSTR(subkey.as_ptr()),
+            0,
+            KEY_SET_VALUE,
+            &mut hkey,
+        )
+        .is_ok()
+        {
+            if enable {
+                if let Ok(exe) = env::current_exe() {
+                    let wide: Vec<u16> = format!("\"{}\"\0", exe.display())
+                        .encode_utf16()
+                        .collect();
+                    let bytes = std::slice::from_raw_parts(
+                        wide.as_ptr().cast::<u8>(),
+                        wide.len() * std::mem::size_of::<u16>(),
+                    );
+                    let _ = RegSetValueExW(hkey, PCWSTR(val_name.as_ptr()), 0, REG_SZ, Some(bytes));
+                }
+            } else {
+                let _ = RegDeleteValueW(hkey, PCWSTR(val_name.as_ptr()));
+            }
+            let _ = RegCloseKey(hkey);
+        }
+    }
+}
+
+/// Lock-free atomic snapshot read by the QPC engine thread with zero mutex contention.
+pub struct AtomicEngineConfig {
+    pub mode: AtomicU8,
+    pub button: AtomicU8,
+    pub click_type: AtomicU8,
+    pub position_mode: AtomicU8,
+    pub fixed_x: AtomicI32,
+    pub fixed_y: AtomicI32,
+    pub target_cps: AtomicU32,
+    pub unlimited_anti_freeze: AtomicBool,
+    pub duty_cycle_pct: AtomicU8,
+    pub esc_failsafe: AtomicBool,
+    pub corner_failsafe: AtomicBool,
+    pub sound_feedback: AtomicBool,
+    pub gaussian_jitter_enabled: AtomicBool,
+    pub jitter_std_dev_us: AtomicU64,
+    pub anti_freeze_queue_limit: AtomicU32,
+    pub batch_size: AtomicU32,
+    pub window_filter_enabled: AtomicBool,
+    pub click_limit_enabled: AtomicBool,
+    pub click_limit_count: AtomicU64,
+    pub filter_version: AtomicU64,
+    pub filter_strings: RwLock<(Vec<String>, String, String)>,
+}
+
+impl AtomicEngineConfig {
+    pub fn from_config(cfg: &HyperClickConfig) -> Self {
+        Self {
+            mode: AtomicU8::new(cfg.mode as u8),
+            button: AtomicU8::new(cfg.button as u8),
+            click_type: AtomicU8::new(cfg.click_type as u8),
+            position_mode: AtomicU8::new(cfg.position_mode as u8),
+            fixed_x: AtomicI32::new(cfg.fixed_x),
+            fixed_y: AtomicI32::new(cfg.fixed_y),
+            target_cps: AtomicU32::new(cfg.target_cps),
+            unlimited_anti_freeze: AtomicBool::new(cfg.unlimited_anti_freeze),
+            duty_cycle_pct: AtomicU8::new(cfg.duty_cycle_pct),
+            esc_failsafe: AtomicBool::new(cfg.esc_failsafe),
+            corner_failsafe: AtomicBool::new(cfg.corner_failsafe),
+            sound_feedback: AtomicBool::new(cfg.sound_feedback),
+            gaussian_jitter_enabled: AtomicBool::new(cfg.gaussian_jitter_enabled),
+            jitter_std_dev_us: AtomicU64::new(cfg.jitter_std_dev_us),
+            anti_freeze_queue_limit: AtomicU32::new(cfg.anti_freeze_queue_limit),
+            batch_size: AtomicU32::new(cfg.batch_size.max(1) as u32),
+            window_filter_enabled: AtomicBool::new(cfg.window_filter_enabled),
+            click_limit_enabled: AtomicBool::new(cfg.click_limit_enabled),
+            click_limit_count: AtomicU64::new(cfg.click_limit_count),
+            filter_version: AtomicU64::new(1),
+            filter_strings: RwLock::new((
+                cfg.selected_apps.clone(),
+                cfg.window_filter_pattern.clone(),
+                cfg.target_hwnd_title.clone(),
+            )),
+        }
+    }
+
+    pub fn publish(&self, cfg: &HyperClickConfig) {
+        self.mode.store(cfg.mode as u8, Ordering::Release);
+        self.button.store(cfg.button as u8, Ordering::Release);
+        self.click_type.store(cfg.click_type as u8, Ordering::Release);
+        self.position_mode.store(cfg.position_mode as u8, Ordering::Release);
+        self.fixed_x.store(cfg.fixed_x, Ordering::Release);
+        self.fixed_y.store(cfg.fixed_y, Ordering::Release);
+        self.target_cps.store(cfg.target_cps, Ordering::Release);
+        self.unlimited_anti_freeze
+            .store(cfg.unlimited_anti_freeze, Ordering::Release);
+        self.duty_cycle_pct
+            .store(cfg.duty_cycle_pct, Ordering::Release);
+        self.esc_failsafe
+            .store(cfg.esc_failsafe, Ordering::Release);
+        self.corner_failsafe
+            .store(cfg.corner_failsafe, Ordering::Release);
+        self.sound_feedback
+            .store(cfg.sound_feedback, Ordering::Release);
+        self.gaussian_jitter_enabled
+            .store(cfg.gaussian_jitter_enabled, Ordering::Release);
+        self.jitter_std_dev_us
+            .store(cfg.jitter_std_dev_us, Ordering::Release);
+        self.anti_freeze_queue_limit
+            .store(cfg.anti_freeze_queue_limit, Ordering::Release);
+        self.batch_size
+            .store(cfg.batch_size.max(1) as u32, Ordering::Release);
+        self.window_filter_enabled
+            .store(cfg.window_filter_enabled, Ordering::Release);
+        self.click_limit_enabled
+            .store(cfg.click_limit_enabled, Ordering::Release);
+        self.click_limit_count
+            .store(cfg.click_limit_count, Ordering::Release);
+        if let Ok(mut guard) = self.filter_strings.write() {
+            *guard = (
+                cfg.selected_apps.clone(),
+                cfg.window_filter_pattern.clone(),
+                cfg.target_hwnd_title.clone(),
+            );
+            self.filter_version.fetch_add(1, Ordering::Release);
+        }
+    }
+}

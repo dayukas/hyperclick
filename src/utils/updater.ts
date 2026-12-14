@@ -63,7 +63,14 @@ export function generatePowerShellUpdateScript(
   lines.push('}');
   lines.push(`$overwriteConfig = $${overwriteConfig ? 'true' : 'false'}`);
   lines.push('foreach ($rel in $files.Keys) {');
-  lines.push('  $full = Join-Path (Get-Location) $rel');
+  lines.push('  if ($rel -eq ".github/workflows/release.yml") {');
+  lines.push('    $repoParent = Split-Path -Parent (Get-Location)');
+  lines.push('    if ($repoParent -and (Test-Path (Join-Path $repoParent ".git"))) {');
+  lines.push('      $full = Join-Path $repoParent $rel');
+  lines.push('    } else { continue }');
+  lines.push('  } else {');
+  lines.push('    $full = Join-Path (Get-Location) $rel');
+  lines.push('  }');
   lines.push('  if ($rel -eq "hyperclick.toml" -and (Test-Path $full) -and -not $overwriteConfig) { continue }');
   lines.push('  $dir = Split-Path -Parent $full');
   lines.push('  if ($dir -and -not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }');
