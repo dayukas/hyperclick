@@ -19,27 +19,25 @@ export const InteractiveMousePainter = memo(function InteractiveMousePainter({
   return (
     <div className="flex items-center justify-center">
       <svg
-        viewBox="0 0 180 230"
-        className="h-48 w-40 select-none"
+        viewBox="0 0 180 224"
+        className="h-44 w-36 select-none"
         role="group"
         aria-label="Interactive mouse button diagram"
       >
-        <rect
-          x="26"
-          y="12"
-          width="128"
-          height="206"
-          rx="58"
+        {/* Ergonomic Tapered Shell */}
+        <path
+          d="M 32 70 C 32 30, 54 14, 90 14 C 126 14, 148 30, 148 70 L 146 154 C 145 192, 122 212, 90 212 C 58 212, 35 192, 34 154 C 31 128, 30 98, 32 70 Z"
           fill="#09090b"
           stroke="#27272a"
-          strokeWidth="2"
+          strokeWidth="1.75"
         />
 
+        {/* Palm Bridge Seam */}
         <path
-          d="M 27 98 Q 90 106 153 98"
+          d="M 35 97 Q 90 104 145 97"
           fill="none"
           stroke="#27272a"
-          strokeWidth="1.5"
+          strokeWidth="1.25"
         />
 
         {/* Left Click Button */}
@@ -58,14 +56,14 @@ export const InteractiveMousePainter = memo(function InteractiveMousePainter({
           className="cursor-pointer focus:outline-none"
         >
           <path
-            d="M 32 68 C 32 32, 52 18, 86 17 L 86 92 Q 56 96 32 91 Z"
-            fill={isLeft ? '#06b6d4' : '#141418'}
-            stroke={isLeft ? '#67e8f9' : '#3f3f46'}
-            strokeWidth="1.75"
+            d="M 37 68 C 37 35, 55 20, 84 19 L 84 91 Q 59 95 37 90 Z"
+            fill={isLeft ? '#22d3ee' : '#141418'}
+            stroke={isLeft ? '#a5f3fc' : '#3f3f46'}
+            strokeWidth="1.5"
           />
           <text
-            x="57"
-            y="62"
+            x="59"
+            y="60"
             textAnchor="middle"
             fill={isLeft ? '#09090b' : '#a1a1aa'}
             fontSize="11"
@@ -92,14 +90,14 @@ export const InteractiveMousePainter = memo(function InteractiveMousePainter({
           className="cursor-pointer focus:outline-none"
         >
           <path
-            d="M 94 17 C 128 18, 148 32, 148 68 L 148 91 Q 124 96 94 92 Z"
-            fill={isRight ? '#06b6d4' : '#141418'}
-            stroke={isRight ? '#67e8f9' : '#3f3f46'}
-            strokeWidth="1.75"
+            d="M 96 19 C 125 20, 143 35, 143 68 L 143 90 Q 121 95 96 91 Z"
+            fill={isRight ? '#22d3ee' : '#141418'}
+            stroke={isRight ? '#a5f3fc' : '#3f3f46'}
+            strokeWidth="1.5"
           />
           <text
-            x="123"
-            y="62"
+            x="121"
+            y="60"
             textAnchor="middle"
             fill={isRight ? '#09090b' : '#a1a1aa'}
             fontSize="11"
@@ -110,7 +108,7 @@ export const InteractiveMousePainter = memo(function InteractiveMousePainter({
           </text>
         </g>
 
-        {/* Middle Scroll Wheel Button */}
+        {/* Middle Scroll Wheel */}
         <g
           role="button"
           tabIndex={0}
@@ -127,26 +125,44 @@ export const InteractiveMousePainter = memo(function InteractiveMousePainter({
         >
           <rect
             x="81"
-            y="30"
+            y="29"
             width="18"
             height="46"
-            rx="8"
-            fill={isMiddle ? '#06b6d4' : '#18181b'}
-            stroke={isMiddle ? '#67e8f9' : '#52525b'}
-            strokeWidth="1.75"
+            rx="7"
+            fill={isMiddle ? '#22d3ee' : '#18181b'}
+            stroke={isMiddle ? '#a5f3fc' : '#52525b'}
+            strokeWidth="1.5"
           />
           <line
-            x1="90"
-            y1="38"
-            x2="90"
-            y2="68"
-            stroke={isMiddle ? '#09090b' : '#52525b'}
+            x1="86"
+            y1="42"
+            x2="94"
+            y2="42"
+            stroke={isMiddle ? '#09090b' : '#71717a'}
             strokeWidth="1.5"
-            strokeDasharray="3 3"
+            strokeLinecap="round"
+          />
+          <line
+            x1="86"
+            y1="52"
+            x2="94"
+            y2="52"
+            stroke={isMiddle ? '#09090b' : '#71717a'}
+            strokeWidth="1.5"
+            strokeLinecap="round"
+          />
+          <line
+            x1="86"
+            y1="62"
+            x2="94"
+            y2="62"
+            stroke={isMiddle ? '#09090b' : '#71717a'}
+            strokeWidth="1.5"
+            strokeLinecap="round"
           />
         </g>
 
-        {/* Side Button X2 */}
+        {/* Side Thumb Button X2 */}
         <g
           role="button"
           tabIndex={0}
@@ -162,18 +178,29 @@ export const InteractiveMousePainter = memo(function InteractiveMousePainter({
           className="cursor-pointer focus:outline-none"
         >
           <rect
-            x="14"
-            y="104"
-            width="12"
+            x="18"
+            y="98"
+            width="14"
             height="28"
             rx="4"
-            fill={isX2 ? '#06b6d4' : '#18181b'}
-            stroke={isX2 ? '#67e8f9' : '#3f3f46'}
+            fill={isX2 ? '#22d3ee' : '#18181b'}
+            stroke={isX2 ? '#a5f3fc' : '#3f3f46'}
             strokeWidth="1.5"
           />
+          <text
+            x="25"
+            y="116"
+            textAnchor="middle"
+            fill={isX2 ? '#09090b' : '#a1a1aa'}
+            fontSize="9"
+            fontFamily="JetBrains Mono, monospace"
+            fontWeight="700"
+          >
+            2
+          </text>
         </g>
 
-        {/* Side Button X1 */}
+        {/* Side Thumb Button X1 */}
         <g
           role="button"
           tabIndex={0}
@@ -189,27 +216,27 @@ export const InteractiveMousePainter = memo(function InteractiveMousePainter({
           className="cursor-pointer focus:outline-none"
         >
           <rect
-            x="14"
-            y="138"
-            width="12"
+            x="18"
+            y="132"
+            width="14"
             height="28"
             rx="4"
-            fill={isX1 ? '#06b6d4' : '#18181b'}
-            stroke={isX1 ? '#67e8f9' : '#3f3f46'}
+            fill={isX1 ? '#22d3ee' : '#18181b'}
+            stroke={isX1 ? '#a5f3fc' : '#3f3f46'}
             strokeWidth="1.5"
           />
+          <text
+            x="25"
+            y="150"
+            textAnchor="middle"
+            fill={isX1 ? '#09090b' : '#a1a1aa'}
+            fontSize="9"
+            fontFamily="JetBrains Mono, monospace"
+            fontWeight="700"
+          >
+            1
+          </text>
         </g>
-
-        <text
-          x="90"
-          y="168"
-          textAnchor="middle"
-          fill="#67e8f9"
-          fontSize="10"
-          fontFamily="JetBrains Mono, monospace"
-        >
-          {selectedButton.toUpperCase()}
-        </text>
       </svg>
     </div>
   );

@@ -14,6 +14,35 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP,
 };
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VirtualScreenMetrics {
+    pub vx: i32,
+    pub vy: i32,
+    pub vw: i32,
+    pub vh: i32,
+}
+
+impl VirtualScreenMetrics {
+    #[inline]
+    pub fn query() -> Self {
+        unsafe {
+            Self {
+                vx: GetSystemMetrics(SM_XVIRTUALSCREEN),
+                vy: GetSystemMetrics(SM_YVIRTUALSCREEN),
+                vw: GetSystemMetrics(SM_CXVIRTUALSCREEN).max(1),
+                vh: GetSystemMetrics(SM_CYVIRTUALSCREEN).max(1),
+            }
+        }
+    }
+
+    #[inline(always)]
+    pub fn to_absolute(self, x: i32, y: i32) -> (i32, i32) {
+        let nx = (((x - self.vx) as i64 * 65536) / (self.vw as i64)).clamp(0, 65535) as i32;
+        let ny = (((y - self.vy) as i64 * 65536) / (self.vh as i64)).clamp(0, 65535) as i32;
+        (nx, ny)
+    }
+}
+
 #[inline(always)]
 fn button_flags(button: ClickButton) -> (MOUSE_EVENT_FLAGS, MOUSE_EVENT_FLAGS, u32) {
     match button {
@@ -26,29 +55,23 @@ fn button_flags(button: ClickButton) -> (MOUSE_EVENT_FLAGS, MOUSE_EVENT_FLAGS, u
 }
 
 #[inline(always)]
-fn make_mouse_input(
+fn make_mouse_input_with_metrics(
     flags: MOUSE_EVENT_FLAGS,
     mouse_data: u32,
     fixed_pos: Option<(i32, i32)>,
+    metrics: VirtualScreenMetrics,
 ) -> INPUT {
     let (dx, dy, final_flags) = if let Some((x, y)) = fixed_pos {
-        unsafe {
-            let vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
-            let vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
-            let vw = GetSystemMetrics(SM_CXVIRTUALSCREEN).max(1);
-            let vh = GetSystemMetrics(SM_CYVIRTUALSCREEN).max(1);
-            let nx = (((x - vx) as i64 * 65536) / (vw as i64)).clamp(0, 65535) as i32;
-            let ny = (((y - vy) as i64 * 65536) / (vh as i64)).clamp(0, 65535) as i32;
-            (
-                nx,
-                ny,
-                flags
-                    | MOUSEEVENTF_ABSOLUTE
-                    | MOUSEEVENTF_MOVE
-                    | MOUSEEVENTF_MOVE_NOCOALESCE
-                    | MOUSEEVENTF_VIRTUALDESK,
-            )
-        }
+        let (nx, ny) = metrics.to_absolute(x, y);
+        (
+            nx,
+            ny,
+            flags
+                | MOUSEEVENTF_ABSOLUTE
+                | MOUSEEVENTF_MOVE
+                | MOUSEEVENTF_MOVE_NOCOALESCE
+                | MOUSEEVENTF_VIRTUALDESK,
+        )
     } else {
         (0, 0, flags)
     };
@@ -61,6 +84,42 @@ fn make_mouse_input(
                 dy,
                 mouseData: mouse_data,
                 dwFlags: final_flags,
+                time: 0,
+                dwExtraInfo: HYPERCLICK_EXTRA_INFO,
+            },
+        },
+    }
+}
+
+#[inline(always)]
+fn make_mouse_input(
+    flags: MOUSE_EVENT_FLAGS,
+    mouse_data: u32,
+    fixed_pos: Option<(i32, i32)>,
+) -> INPUT {
+    let metrics = if fixed_pos.is_some() {
+        VirtualScreenMetrics::query()
+    } else {
+        VirtualScreenMetrics {
+            vx: 0,
+            vy: 0,
+            vw: 1920,
+            vh: 1080,
+        }
+    };
+    make_mouse_input_with_metrics(flags, mouse_data, fixed_pos, metrics)
+}
+
+#[inline(always)]
+fn make_relative_move_input(dx: i32, dy: i32) -> INPUT {
+    INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dx,
+                dy,
+                mouseData: 0,
+                dwFlags: MOUSEEVENTF_MOVE | MOUSEEVENTF_MOVE_NOCOALESCE,
                 time: 0,
                 dwExtraInfo: HYPERCLICK_EXTRA_INFO,
             },
@@ -91,6 +150,81 @@ pub fn play_toggle_cue() {
     }
 }
 
+/// Pre-built `[INPUT; 256]` kernel payload cached in the engine thread so
+/// Unlimited and 0%-duty fast paths run a single `SendInput` syscall with zero per-cycle rebuilding.
+pub struct PreparedBatch {
+    buf: [INPUT; 256],
+    key_button: ClickButton,
+    key_is_fixed: bool,
+    key_fixed_xy: (i32, i32),
+    key_count: usize,
+    metrics: VirtualScreenMetrics,
+    valid: bool,
+}
+
+impl PreparedBatch {
+    pub fn new() -> Self {
+        let down = make_mouse_input(MOUSEEVENTF_LEFTDOWN, 0, None);
+        Self {
+            buf: [down; 256],
+            key_button: ClickButton::Left,
+            key_is_fixed: false,
+            key_fixed_xy: (0, 0),
+            key_count: 0,
+            metrics: VirtualScreenMetrics::query(),
+            valid: false,
+        }
+    }
+
+    #[inline]
+    pub fn refresh_metrics(&mut self) {
+        let latest = VirtualScreenMetrics::query();
+        if latest != self.metrics {
+            self.metrics = latest;
+            self.valid = false;
+        }
+    }
+
+    #[inline(always)]
+    pub fn slice_for(
+        &mut self,
+        button: ClickButton,
+        click_count: usize,
+        is_fixed: bool,
+        fixed_xy: (i32, i32),
+    ) -> &[INPUT] {
+        let count = click_count.clamp(1, 128);
+        let needs_rebuild = !self.valid
+            || self.key_button != button
+            || self.key_is_fixed != is_fixed
+            || (is_fixed && self.key_fixed_xy != fixed_xy)
+            || self.key_count != count;
+
+        if needs_rebuild {
+            let fixed_opt = is_fixed.then_some(fixed_xy);
+            let (down_flag, up_flag, data) = button_flags(button);
+            let first_down =
+                make_mouse_input_with_metrics(down_flag, data, fixed_opt, self.metrics);
+            let down = make_mouse_input_with_metrics(down_flag, data, None, self.metrics);
+            let up = make_mouse_input_with_metrics(up_flag, data, None, self.metrics);
+
+            self.buf[0] = first_down;
+            self.buf[1] = up;
+            for i in 1..count {
+                self.buf[i * 2] = down;
+                self.buf[i * 2 + 1] = up;
+            }
+            self.key_button = button;
+            self.key_is_fixed = is_fixed;
+            self.key_fixed_xy = fixed_xy;
+            self.key_count = count;
+            self.valid = true;
+        }
+
+        &self.buf[..count * 2]
+    }
+}
+
 /// Lock-free RAII Drop Guard ensuring mouse UP is always dispatched on stop/panic.
 pub struct ButtonGuard {
     active_button: AtomicU8,
@@ -111,11 +245,29 @@ impl ButtonGuard {
     }
 
     #[inline(always)]
-    pub fn send_down(&self, button: ClickButton, fixed_pos: Option<(i32, i32)>) -> bool {
+    pub fn send_raw_slice(&self, slice: &[INPUT]) -> u32 {
+        unsafe { SendInput(slice, std::mem::size_of::<INPUT>() as i32) }
+    }
+
+    #[inline(always)]
+    pub fn send_down(
+        &self,
+        button: ClickButton,
+        fixed_pos: Option<(i32, i32)>,
+        rel_move: Option<(i32, i32)>,
+    ) -> bool {
         self.active_button.store(button as u8, Ordering::Release);
         let (down_flag, _, data) = button_flags(button);
-        let input = [make_mouse_input(down_flag, data, fixed_pos)];
-        let inserted = unsafe { SendInput(&input, std::mem::size_of::<INPUT>() as i32) };
+        let inserted = if let Some((dx, dy)) = rel_move.filter(|&(x, y)| x != 0 || y != 0) {
+            let inputs = [
+                make_relative_move_input(dx, dy),
+                make_mouse_input(down_flag, data, fixed_pos),
+            ];
+            unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) }
+        } else {
+            let input = [make_mouse_input(down_flag, data, fixed_pos)];
+            unsafe { SendInput(&input, std::mem::size_of::<INPUT>() as i32) }
+        };
         if inserted > 0 {
             self.is_down.store(true, Ordering::Release);
             true
@@ -145,7 +297,49 @@ impl ButtonGuard {
         }
     }
 
+    /// Dispatches a cached `PreparedBatch` in a single kernel transition with zero array rebuild.
+    #[inline(always)]
+    pub fn send_prepared_batch(
+        &self,
+        prepared: &mut PreparedBatch,
+        button: ClickButton,
+        click_count: usize,
+        is_fixed: bool,
+        fixed_xy: (i32, i32),
+        rel_move: Option<(i32, i32)>,
+    ) -> (usize, bool) {
+        if let Some((dx, dy)) = rel_move.filter(|&(x, y)| !is_fixed && (x != 0 || y != 0)) {
+            let count = click_count.clamp(1, 31);
+            let (down_flag, up_flag, data) = button_flags(button);
+            let down = make_mouse_input(down_flag, data, None);
+            let up = make_mouse_input(up_flag, data, None);
+            let mut buf = [down; 64];
+            buf[0] = make_relative_move_input(dx, dy);
+            for i in 0..count {
+                buf[1 + i * 2] = down;
+                buf[2 + i * 2] = up;
+            }
+            let total = 1 + count * 2;
+            let inserted =
+                unsafe { SendInput(&buf[..total], std::mem::size_of::<INPUT>() as i32) };
+            if inserted == 0 {
+                (0, true)
+            } else {
+                (((inserted as usize).saturating_sub(1)) / 2, false)
+            }
+        } else {
+            let slice = prepared.slice_for(button, click_count, is_fixed, fixed_xy);
+            let inserted = unsafe { SendInput(slice, std::mem::size_of::<INPUT>() as i32) };
+            if inserted == 0 {
+                (0, true)
+            } else {
+                ((inserted as usize) / 2, false)
+            }
+        }
+    }
+
     /// Dispatches up to 32 click pairs (64 stack INPUT events) in one kernel transition.
+    #[allow(dead_code)]
     #[inline(always)]
     pub fn send_atomic_batch(
         &self,
@@ -155,9 +349,8 @@ impl ButtonGuard {
         fixed_xy: (i32, i32),
     ) -> (usize, bool) {
         let count = click_count.clamp(1, 32);
-        let fixed_opt = (pos_mode == PositionMode::Fixed).then_some(fixed_xy);
+        let fixed_opt = (pos_mode != PositionMode::Cursor).then_some(fixed_xy);
         let (down_flag, up_flag, data) = button_flags(button);
-        // Move once on the first event of the batch; remaining pairs stay stationary in-place
         let first_down = make_mouse_input(down_flag, data, fixed_opt);
         let down = make_mouse_input(down_flag, data, None);
         let up = make_mouse_input(up_flag, data, None);

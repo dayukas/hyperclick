@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Check, Copy, Download, FileCode2, FolderSync } from 'lucide-react';
+import { Check, Copy, FileCode2 } from 'lucide-react';
 import { generateRustCrate } from '../core/rustGenerator';
 import type { HyperClickConfig } from '../core/types';
 
@@ -7,18 +7,12 @@ interface RustCrateViewProps {
   config: HyperClickConfig;
   selectedFilePath: string;
   onSelectFilePath: (path: string) => void;
-  onDownloadCrate: () => void;
-  onOpenUpdateModal: () => void;
-  isExporting: boolean;
 }
 
 export function RustCrateView({
   config,
   selectedFilePath,
   onSelectFilePath,
-  onDownloadCrate,
-  onOpenUpdateModal,
-  isExporting,
 }: RustCrateViewProps) {
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const files = useMemo(() => generateRustCrate(config), [config]);
@@ -36,42 +30,20 @@ export function RustCrateView({
 
   return (
     <section aria-labelledby="crate-heading" className="space-y-6">
-      <div className="flex flex-col gap-4 border-b border-zinc-800 pb-6 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <p className="text-xs font-medium text-zinc-400">
-            64-Bit Windows Crate · {files.length} Source Files · Zero Background Telemetry
-          </p>
-          <h1
-            id="crate-heading"
-            className="mt-1 font-display text-2xl font-bold tracking-tight text-white sm:text-3xl"
-          >
-            Exportable Rust Source Project
-          </h1>
-          <p className="mt-1 text-sm text-zinc-400">
-            Generated directly from your active Clicker Studio settings. Update in place without ZIP or build with{' '}
-            <code className="font-mono text-xs text-zinc-200">cargo build --release</code>.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <button
-            type="button"
-            onClick={onOpenUpdateModal}
-            className="inline-flex items-center gap-2 rounded-lg border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-sm font-medium text-zinc-100 hover:border-cyan-500/60 hover:bg-zinc-800 whitespace-nowrap shrink-0"
-          >
-            <FolderSync className="h-4 w-4 text-cyan-400" aria-hidden="true" />
-            <span>Update Local Folder (No ZIP)</span>
-          </button>
-          <button
-            type="button"
-            onClick={onDownloadCrate}
-            disabled={isExporting}
-            className="inline-flex items-center gap-2 rounded-lg bg-cyan-500 px-4 py-2 text-sm font-semibold text-zinc-950 hover:bg-cyan-400 disabled:opacity-60 whitespace-nowrap shrink-0"
-          >
-            <Download className="h-4 w-4" aria-hidden="true" />
-            <span>{isExporting ? 'Bundling...' : 'Download hyperclick-rs.zip'}</span>
-          </button>
-        </div>
+      <div className="border-b border-zinc-800 pb-5">
+        <p className="text-xs font-medium text-zinc-400">
+          Windows x86_64 · {files.length} Files · Zero Telemetry
+        </p>
+        <h1
+          id="crate-heading"
+          className="mt-1 font-display text-2xl font-bold tracking-tight text-white sm:text-3xl"
+        >
+          Rust Source
+        </h1>
+        <p className="mt-1 text-sm text-zinc-400">
+          Generated from your active Studio settings. Build locally with{' '}
+          <code className="font-mono text-xs text-zinc-200">cargo build --release</code>.
+        </p>
       </div>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
@@ -80,7 +52,7 @@ export function RustCrateView({
           className="overflow-hidden rounded-xl border border-zinc-800 bg-[#111114] lg:col-span-4"
         >
           <div className="border-b border-zinc-800 px-4 py-3 text-xs font-medium text-zinc-400">
-            Crate Structure (hyperclick/)
+            hyperclick/
           </div>
           <ul className="divide-y divide-zinc-900">
             {files.map((file) => {
@@ -147,14 +119,9 @@ export function RustCrateView({
             </button>
           </div>
 
-          <pre className="max-h-[600px] overflow-auto bg-[#09090b] p-5 font-mono text-xs leading-relaxed text-zinc-100">
+          <pre className="max-h-[640px] overflow-auto bg-[#09090b] p-5 font-mono text-xs leading-relaxed text-zinc-100">
             <code>{activeFile.content}</code>
           </pre>
-
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800 bg-[#111114] px-5 py-3 font-mono text-xs text-zinc-400">
-            <span>Windows x86_64 MSVC / GNU</span>
-            <span>cargo test &amp;&amp; cargo build --release</span>
-          </div>
         </div>
       </div>
     </section>

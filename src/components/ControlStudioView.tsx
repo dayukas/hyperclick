@@ -1,15 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  AppWindow,
-  Code2,
-  Crosshair,
-  Minimize2,
-  Play,
-  RotateCcw,
-  Settings,
-  ShieldCheck,
-  Square,
-} from 'lucide-react';
+import { AppWindow, Crosshair, Play, RotateCcw, Square } from 'lucide-react';
 import { computeClickWaitUs, estimateDeliveredCps, formatDurationUs } from '../core/clickEngine';
 import {
   PRESET_PROFILES,
@@ -26,7 +16,6 @@ interface ControlStudioViewProps {
   config: HyperClickConfig;
   onChange: (updater: (prev: HyperClickConfig) => HyperClickConfig) => void;
   onApplyPreset: (presetKey: string) => void;
-  onOpenRustSource: () => void;
 }
 
 function mapBrowserKeyToWin32(key: string): { label: string; vkHex: string } {
@@ -68,15 +57,10 @@ export function ControlStudioView({
   config,
   onChange,
   onApplyPreset,
-  onOpenRustSource,
 }: ControlStudioViewProps) {
   const [isCapturingHotkey, setIsCapturingHotkey] = useState(false);
   const [isPickingCoord, setIsPickingCoord] = useState(false);
   const [isChooseAppsOpen, setIsChooseAppsOpen] = useState(false);
-  const [showClickMode, setShowClickMode] = useState(
-    config.mode === 'background_hwnd' || config.positionMode === 'fixed'
-  );
-  const [trayPreviewMinimized, setTrayPreviewMinimized] = useState(false);
 
   const [testRunning, setTestRunning] = useState(false);
   const [testClicks, setTestClicks] = useState(0);
@@ -166,12 +150,20 @@ export function ControlStudioView({
       e.stopPropagation();
       const nextX = Math.round(e.screenX || e.clientX);
       const nextY = Math.round(e.screenY || e.clientY);
-      onChange((prev) => ({
-        ...prev,
-        positionMode: 'fixed',
-        fixedX: nextX,
-        fixedY: nextY,
-      }));
+      onChange((prev) => {
+        if (prev.positionMode === 'sequence') {
+          return {
+            ...prev,
+            waypoints: [...(prev.waypoints ?? []), { x: nextX, y: nextY }],
+          };
+        }
+        return {
+          ...prev,
+          positionMode: 'fixed',
+          fixedX: nextX,
+          fixedY: nextY,
+        };
+      });
       setIsPickingCoord(false);
     };
 
@@ -269,321 +261,504 @@ export function ControlStudioView({
 
   const buttonChoices: { id: ClickButton; label: string }[] = [
     { id: 'left', label: 'Left' },
-    { id: 'middle', label: 'Middle' },
+    { id: 'middle', label: 'Mid' },
     { id: 'right', label: 'Right' },
-    { id: 'x1', label: 'Side X1' },
-    { id: 'x2', label: 'Side X2' },
+    { id: 'x1', label: 'X1' },
+    { id: 'x2', label: 'X2' },
   ];
 
-  const quickCpsPresets = [10, 20, 100, 500, 1000, 3000];
+  const quickCpsPresets = [10, 100, 1000, 3000];
 
   return (
     <section aria-labelledby="studio-heading" className="space-y-6">
-      <div className="flex flex-col gap-4 border-b border-zinc-800 pb-6 lg:flex-row lg:items-end lg:justify-between">
-        <div className="space-y-1.5">
-          <p className="text-xs font-medium text-zinc-400">
-            Pure Rust · Zero-Hook SendInput · P-Core MMCSS · Zero Telemetry
-          </p>
+      <div className="flex flex-col gap-4 border-b border-zinc-800 pb-5 lg:flex-row lg:items-center lg:justify-between">
+        <div className="space-y-1">
           <h1
             id="studio-heading"
-            className="font-display text-3xl font-bold tracking-tight text-white sm:text-4xl text-balance"
+            className="font-display text-2xl font-bold tracking-tight text-white sm:text-3xl text-balance"
           >
-            Fast, Simple Rust Auto-Clicker
+            HyperClick Studio
           </h1>
-          <p className="max-w-2xl text-sm text-zinc-400">
-            Pick your hotkey, mouse button, and CPS, then download the standalone 64-bit Windows Rust app.
+          <p className="text-sm text-zinc-400">
+            Configure hotkey, click rate, and target button, then test live or export to Windows.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-3 shrink-0">
-          <button
-            type="button"
-            onClick={onOpenRustSource}
-            className="inline-flex items-center gap-2 rounded-lg border border-zinc-800 bg-[#111114] px-4 py-2 text-sm font-medium text-zinc-200 transition-colors hover:bg-zinc-900 whitespace-nowrap shrink-0"
+          <div
+            className="flex flex-wrap items-center gap-1 rounded-lg border border-zinc-800 bg-[#111114] p-1"
+            role="group"
+            aria-label="Speed presets"
           >
-            <Code2 className="h-4 w-4 text-cyan-400" aria-hidden="true" />
-            <span>View Rust Code</span>
-          </button>
+            {Object.entries(PRESET_PROFILES).map(([key, preset]) => {
+              const active = config.profileName === preset.profileName;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => onApplyPreset(key)}
+                  className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    active ? 'bg-zinc-800 text-white' : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  {preset.profileName}
+                </button>
+              );
+            })}
+          </div>
+
           <button
             type="button"
             onClick={() => setTestRunning((v) => !v)}
             className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
               testRunning
                 ? 'bg-rose-600 text-white hover:bg-rose-500'
-                : 'bg-cyan-500 text-zinc-950 hover:bg-cyan-400'
+                : 'bg-cyan-400 text-zinc-950 hover:bg-cyan-300'
             }`}
           >
             {testRunning ? (
               <>
                 <Square className="h-4 w-4" aria-hidden="true" />
-                <span>Stop Test</span>
+                <span>Stop Test ({config.hotkey})</span>
               </>
             ) : (
               <>
                 <Play className="h-4 w-4" aria-hidden="true" />
-                <span>Test Clicker</span>
+                <span>Test Clicker ({config.hotkey})</span>
               </>
             )}
           </button>
         </div>
       </div>
 
-      {/* Quick Presets & Native Speed Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div
-          className="flex flex-wrap items-center gap-1 rounded-lg border border-zinc-800 bg-[#111114] p-1"
-          role="group"
-          aria-label="Speed presets"
-        >
-          {Object.entries(PRESET_PROFILES).map(([key, preset]) => {
-            const active = config.profileName === preset.profileName;
-            return (
+      {/* Main 2-column Grid: Flat Surfaces with Clean Hairlines */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        {/* Trigger */}
+        <div className="rounded-xl border border-zinc-800 bg-[#111114] p-6 lg:col-span-6 space-y-5">
+          <div className="flex items-center justify-between border-b border-zinc-800/80 pb-3">
+            <h2 className="font-display text-base font-semibold text-white">Trigger</h2>
+            <div className="flex items-center gap-2 shrink-0">
+              {config.windowFilterEnabled && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChange((prev) => ({
+                      ...prev,
+                      windowFilterEnabled: false,
+                      selectedApps: [],
+                    }))
+                  }
+                  className="text-xs text-zinc-400 hover:text-white"
+                >
+                  Clear filter
+                </button>
+              )}
               <button
-                key={key}
                 type="button"
-                onClick={() => onApplyPreset(key)}
-                className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  active ? 'bg-zinc-800 text-white' : 'text-zinc-400 hover:text-white'
+                onClick={() => setIsChooseAppsOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-zinc-800 whitespace-nowrap"
+              >
+                <AppWindow className="h-3.5 w-3.5 text-cyan-400" aria-hidden="true" />
+                <span>
+                  {config.windowFilterEnabled && config.selectedApps.length > 0
+                    ? `Apps (${config.selectedApps.length})`
+                    : 'Choose Apps'}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <p className="text-xs font-medium text-zinc-400">Hotkey</p>
+              <button
+                ref={captureBtnRef}
+                type="button"
+                onClick={() => setIsCapturingHotkey((v) => !v)}
+                className={`mt-2 w-full rounded-lg border px-3.5 py-2 text-left font-mono text-sm font-medium transition-colors whitespace-nowrap ${
+                  isCapturingHotkey
+                    ? 'border-cyan-400 bg-cyan-950/40 text-cyan-300'
+                    : 'border-zinc-800 bg-[#09090b] text-white hover:border-zinc-700'
                 }`}
               >
-                {preset.profileName}
+                {isCapturingHotkey ? 'Press key or button...' : `Hotkey: ${config.hotkey}`}
               </button>
-            );
-          })}
-        </div>
-
-        <div className="flex items-center gap-4 font-mono text-xs tabular-nums text-zinc-400">
-          <span>
-            Native Rate:{' '}
-            <strong className="text-cyan-400">
-              {config.clickType === 'hold' ? 'HOLD (Continuous)' : `${estimatedNativeCps} CPS`}
-            </strong>
-          </span>
-          <span aria-hidden="true">·</span>
-          <span>
-            Tray UI:{' '}
-            <strong className={trayPreviewMinimized ? 'text-emerald-400' : 'text-zinc-200'}>
-              {trayPreviewMinimized ? '0% CPU (Hidden)' : 'Visible'}
-            </strong>
-          </span>
-        </div>
-      </div>
-
-      {/* 4 Pure-Black Cards (#111114 on #09090B) */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* 1. Activation */}
-        <div className="flex flex-col justify-between rounded-xl border border-zinc-800 bg-[#111114] p-6 lg:col-span-6">
-          <div className="space-y-5">
-            <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
-              <h2 className="font-display text-base font-semibold text-white">
-                01. Activation
-              </h2>
-              <span className="font-mono text-xs text-zinc-400">
-                Hotkey + Fail-Safe
-              </span>
+              <p className="mt-1.5 text-xs text-zinc-500">
+                Click and press any key or mouse button
+              </p>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div>
-                <p className="text-xs font-medium text-zinc-400">Hotkey Binding</p>
-                <div className="mt-2 flex items-center gap-2">
-                  <button
-                    ref={captureBtnRef}
-                    type="button"
-                    onClick={() => setIsCapturingHotkey((v) => !v)}
-                    className={`flex-1 rounded-lg border px-3.5 py-2.5 text-left font-mono text-sm font-medium transition-colors whitespace-nowrap ${
-                      isCapturingHotkey
-                        ? 'border-cyan-400 bg-cyan-950/40 text-cyan-300'
-                        : 'border-zinc-800 bg-[#09090b] text-white hover:border-zinc-700'
-                    }`}
-                  >
-                    {isCapturingHotkey ? 'Press key or mouse...' : `Select... (${config.hotkey})`}
-                  </button>
-                </div>
-                <p className="mt-1.5 font-mono text-xs text-zinc-500">
-                  VK {config.hotkeyVkHex}
-                  {config.escFailsafe ? ' · Esc stops' : ''}
-                </p>
-              </div>
-
-              <div>
-                <p className="text-xs font-medium text-zinc-400">Trigger Mode</p>
-                <div
-                  className="mt-2 grid grid-cols-2 gap-1 rounded-lg border border-zinc-800 bg-[#09090b] p-1"
-                  role="group"
-                  aria-label="Trigger mode"
-                >
-                  {(['hold', 'toggle'] as TriggerMode[]).map((mode) => {
-                    const active = config.triggerMode === mode;
-                    return (
-                      <button
-                        key={mode}
-                        type="button"
-                        onClick={() =>
-                          onChange((prev) => ({
-                            ...prev,
-                            triggerMode: mode,
-                          }))
-                        }
-                        className={`rounded-md px-3 py-2 text-xs font-semibold capitalize transition-colors whitespace-nowrap ${
-                          active
-                            ? 'bg-cyan-500 text-zinc-950'
-                            : 'text-zinc-400 hover:text-white'
-                        }`}
-                      >
-                        {mode}
-                      </button>
-                    );
-                  })}
-                </div>
-                <p className="mt-1.5 text-xs text-zinc-500">
-                  {config.triggerMode === 'hold'
-                    ? 'Clicks only while trigger is held'
-                    : 'Press once to start, press again to stop'}
-                </p>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-              <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2.5 text-xs text-zinc-200 hover:border-zinc-700">
-                <input
-                  type="checkbox"
-                  checked={config.escFailsafe}
-                  onChange={(e) =>
-                    onChange((prev) => ({
-                      ...prev,
-                      escFailsafe: e.target.checked,
-                    }))
-                  }
-                  className="h-4 w-4 accent-cyan-400 shrink-0"
-                />
-                <span>Esc Fail-Safe</span>
-              </label>
-
-              <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2.5 text-xs text-zinc-200 hover:border-zinc-700">
-                <input
-                  type="checkbox"
-                  checked={config.cornerFailsafe}
-                  onChange={(e) =>
-                    onChange((prev) => ({
-                      ...prev,
-                      cornerFailsafe: e.target.checked,
-                    }))
-                  }
-                  className="h-4 w-4 accent-cyan-400 shrink-0"
-                />
-                <span>Corner (0,0) Fail-Safe</span>
-              </label>
-
-              <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2.5 text-xs text-zinc-200 hover:border-zinc-700">
-                <input
-                  type="checkbox"
-                  checked={config.soundFeedback}
-                  onChange={(e) =>
-                    onChange((prev) => ({
-                      ...prev,
-                      soundFeedback: e.target.checked,
-                    }))
-                  }
-                  className="h-4 w-4 accent-cyan-400 shrink-0"
-                />
-                <span>Sound Cue</span>
-              </label>
-            </div>
-
-            <div className="border-t border-zinc-800 pt-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <p className="text-xs font-medium text-zinc-300">
-                    Target Applications
-                  </p>
-                  <p className="mt-0.5 text-xs text-zinc-500">
-                    {config.windowFilterEnabled && config.selectedApps.length > 0
-                      ? config.selectedApps.join(' · ')
-                      : 'All foreground windows'}
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  {config.windowFilterEnabled && (
+            <div>
+              <p className="text-xs font-medium text-zinc-400">Trigger Behavior</p>
+              <div
+                className="mt-2 grid grid-cols-2 gap-1 rounded-lg border border-zinc-800 bg-[#09090b] p-1"
+                role="group"
+                aria-label="Trigger mode"
+              >
+                {(['hold', 'toggle'] as TriggerMode[]).map((mode) => {
+                  const active = config.triggerMode === mode;
+                  return (
                     <button
+                      key={mode}
                       type="button"
                       onClick={() =>
                         onChange((prev) => ({
                           ...prev,
-                          windowFilterEnabled: false,
-                          selectedApps: [],
+                          triggerMode: mode,
                         }))
                       }
-                      className="rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2 text-xs font-medium text-zinc-400 hover:text-white whitespace-nowrap"
+                      className={`rounded-md px-3 py-1.5 text-xs font-semibold capitalize transition-colors whitespace-nowrap ${
+                        active
+                          ? 'bg-cyan-400 text-zinc-950'
+                          : 'text-zinc-400 hover:text-white'
+                      }`}
                     >
-                      All Apps
+                      {mode}
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setIsChooseAppsOpen(true)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-zinc-800 whitespace-nowrap"
-                  >
-                    <AppWindow className="h-3.5 w-3.5 text-cyan-400" aria-hidden="true" />
-                    <span>Choose Apps</span>
-                  </button>
-                </div>
+                  );
+                })}
               </div>
+              <p className="mt-1.5 text-xs text-zinc-500">
+                {config.triggerMode === 'hold'
+                  ? 'Clicks while held'
+                  : 'Press once to start or stop'}
+              </p>
             </div>
+          </div>
+
+          <div className="flex flex-wrap gap-x-6 gap-y-2 border-t border-zinc-800/80 pt-4 text-xs text-zinc-200">
+            <label className="flex cursor-pointer items-center gap-2">
+              <input
+                type="checkbox"
+                checked={config.escFailsafe}
+                onChange={(e) =>
+                  onChange((prev) => ({
+                    ...prev,
+                    escFailsafe: e.target.checked,
+                  }))
+                }
+                className="h-4 w-4 accent-cyan-400 shrink-0"
+              />
+              <span>Esc stops</span>
+            </label>
+
+            <label className="flex cursor-pointer items-center gap-2">
+              <input
+                type="checkbox"
+                checked={config.cornerFailsafe}
+                onChange={(e) =>
+                  onChange((prev) => ({
+                    ...prev,
+                    cornerFailsafe: e.target.checked,
+                  }))
+                }
+                className="h-4 w-4 accent-cyan-400 shrink-0"
+              />
+              <span>Corner stop (0,0)</span>
+            </label>
+
+            <label className="flex cursor-pointer items-center gap-2">
+              <input
+                type="checkbox"
+                checked={config.soundFeedback}
+                onChange={(e) =>
+                  onChange((prev) => ({
+                    ...prev,
+                    soundFeedback: e.target.checked,
+                  }))
+                }
+                className="h-4 w-4 accent-cyan-400 shrink-0"
+              />
+              <span>Sound</span>
+            </label>
           </div>
         </div>
 
-        {/* 2. Clicks */}
-        <div className="flex flex-col justify-between rounded-xl border border-zinc-800 bg-[#111114] p-6 lg:col-span-6">
-          <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
-            <h2 className="font-display text-base font-semibold text-white">
-              02. Clicks
-            </h2>
-            <div className="flex items-center gap-2">
-              <div
-                className="grid grid-cols-3 gap-1 rounded-md border border-zinc-800 bg-[#09090b] p-0.5"
-                role="group"
-                aria-label="Click type"
-              >
-                {(['single', 'double', 'hold'] as ClickType[]).map((ct) => (
+        {/* Click Speed */}
+        <div className="rounded-xl border border-zinc-800 bg-[#111114] p-6 lg:col-span-6 space-y-5">
+          <div className="flex items-center justify-between border-b border-zinc-800/80 pb-3">
+            <h2 className="font-display text-base font-semibold text-white">Click Speed</h2>
+            <span className="font-mono text-xs font-semibold text-cyan-400 tabular-nums">
+              {config.clickType === 'hold'
+                ? 'HOLD DOWN'
+                : config.unlimitedAntiFreeze
+                  ? `MAX SPEED · ${config.batchSize}x (${estimatedNativeCps} est.)`
+                  : `${config.targetCps} CPS`}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-12 items-end">
+            <div className="sm:col-span-4">
+              <label htmlFor="studio-cps-input" className="block text-xs font-medium text-zinc-400">
+                Clicks per second
+              </label>
+              <input
+                id="studio-cps-input"
+                type="number"
+                min={1}
+                max={10000}
+                disabled={config.unlimitedAntiFreeze}
+                value={config.targetCps}
+                onChange={(e) => {
+                  const nextCps = Math.max(1, Math.min(10000, Number(e.target.value) || 1));
+                  onChange((prev) => ({
+                    ...prev,
+                    targetCps: nextCps,
+                  }));
+                }}
+                className="mt-1.5 w-full rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2 font-mono text-sm tabular-nums text-white disabled:opacity-40"
+              />
+            </div>
+
+            <div className="space-y-2 sm:col-span-8">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChange((prev) => ({
+                      ...prev,
+                      unlimitedAntiFreeze: !prev.unlimitedAntiFreeze,
+                      mode: !prev.unlimitedAntiFreeze ? 'max_antifreeze' : 'target_cps',
+                      batchSize: !prev.unlimitedAntiFreeze
+                        ? Math.max(4, prev.batchSize || 32)
+                        : 32,
+                    }))
+                  }
+                  className={`rounded-md border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                    config.unlimitedAntiFreeze
+                      ? 'border-cyan-400 bg-cyan-400 text-zinc-950'
+                      : 'border-zinc-800 bg-[#09090b] text-zinc-300 hover:text-white'
+                  }`}
+                >
+                  Unlimited
+                </button>
+                {quickCpsPresets.map((cpsVal) => (
                   <button
-                    key={ct}
+                    key={cpsVal}
                     type="button"
                     onClick={() =>
                       onChange((prev) => ({
                         ...prev,
-                        clickType: ct,
+                        unlimitedAntiFreeze: false,
+                        mode: prev.mode === 'max_antifreeze' ? 'target_cps' : prev.mode,
+                        targetCps: cpsVal,
                       }))
                     }
-                    className={`rounded px-2.5 py-1 text-xs font-medium capitalize transition-colors whitespace-nowrap ${
-                      config.clickType === ct
-                        ? 'bg-cyan-500 text-zinc-950'
-                        : 'text-zinc-400 hover:text-white'
+                    className={`rounded-md border px-2.5 py-1 font-mono text-xs tabular-nums transition-colors ${
+                      !config.unlimitedAntiFreeze && config.targetCps === cpsVal
+                        ? 'border-cyan-500 bg-cyan-950/40 text-cyan-300'
+                        : 'border-zinc-800 bg-[#09090b] text-zinc-400 hover:text-white'
                     }`}
                   >
-                    {ct}
+                    {cpsVal}
                   </button>
                 ))}
               </div>
-              <button
-                type="button"
-                aria-label="Toggle click position and injection options"
-                aria-expanded={showClickMode}
-                onClick={() => setShowClickMode((v) => !v)}
-                className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
-                  showClickMode
-                    ? 'border-cyan-500/60 bg-cyan-950/30 text-cyan-300'
-                    : 'border-zinc-800 bg-[#09090b] text-zinc-400 hover:text-white'
-                }`}
-              >
-                <Settings className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Mode</span>
-              </button>
+              <input
+                aria-label="Target CPS slider"
+                type="range"
+                min={1}
+                max={2500}
+                step={1}
+                disabled={config.unlimitedAntiFreeze}
+                value={Math.min(2500, config.targetCps)}
+                onChange={(e) => {
+                  const nextCps = Number(e.target.value);
+                  onChange((prev) => ({
+                    ...prev,
+                    targetCps: nextCps,
+                  }));
+                }}
+                className="w-full accent-cyan-400 disabled:opacity-40"
+              />
             </div>
           </div>
 
-          <div className="my-4 grid grid-cols-1 items-center gap-6 sm:grid-cols-12">
+          {config.unlimitedAntiFreeze ? (
+            <div className="space-y-2 border-t border-zinc-800/80 pt-4">
+              <div className="flex items-center justify-between gap-3 text-xs">
+                <label htmlFor="studio-batch-slider" className="font-medium text-zinc-300">
+                  Batch size
+                </label>
+                <span className="font-mono text-cyan-400 tabular-nums">
+                  {config.batchSize} clicks / call
+                </span>
+              </div>
+              <input
+                id="studio-batch-slider"
+                type="range"
+                min={1}
+                max={128}
+                step={1}
+                value={Math.min(128, Math.max(1, config.batchSize))}
+                onChange={(e) => {
+                  const nextBatch = Number(e.target.value);
+                  onChange((prev) => ({
+                    ...prev,
+                    batchSize: nextBatch,
+                  }));
+                }}
+                className="w-full accent-cyan-400"
+              />
+              <p className="text-xs text-cyan-400" data-testid="click-wait-readout">
+                Dedicated spin-lock thread · 0 ms delay
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-3 border-t border-zinc-800/80 pt-4">
+              <div className="flex items-center justify-between gap-3 text-xs">
+                <label htmlFor="studio-duty-slider" className="font-medium text-zinc-300">
+                  Button hold %
+                </label>
+                <div className="flex items-center gap-3">
+                  <label className="flex cursor-pointer items-center gap-1.5 text-zinc-300">
+                    <input
+                      type="checkbox"
+                      checked={config.gaussianJitterEnabled}
+                      onChange={(e) =>
+                        onChange((prev) => ({
+                          ...prev,
+                          gaussianJitterEnabled: e.target.checked,
+                        }))
+                      }
+                      className="h-3.5 w-3.5 accent-cyan-400"
+                    />
+                    <span>Human-like</span>
+                  </label>
+                  <input
+                    aria-label="Button hold percentage input"
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={config.dutyCyclePct}
+                    onChange={(e) => {
+                      const parsed = Number(e.target.value);
+                      const nextDuty = Number.isFinite(parsed)
+                        ? Math.max(0, Math.min(100, parsed))
+                        : 0;
+                      onChange((prev) => ({
+                        ...prev,
+                        dutyCyclePct: nextDuty,
+                      }));
+                    }}
+                    className="w-16 rounded-md border border-zinc-800 bg-[#09090b] px-2 py-1 text-right font-mono text-xs tabular-nums text-white"
+                  />
+                </div>
+              </div>
+              <input
+                id="studio-duty-slider"
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                value={config.dutyCyclePct}
+                onChange={(e) => {
+                  const nextDuty = Number(e.target.value);
+                  onChange((prev) => ({
+                    ...prev,
+                    dutyCyclePct: nextDuty,
+                  }));
+                }}
+                className="w-full accent-cyan-400"
+              />
+
+              {config.gaussianJitterEnabled && (
+                <div className="flex flex-wrap items-center gap-4 text-xs text-zinc-300">
+                  <label className="flex items-center gap-2">
+                    <span className="text-zinc-400">Jitter %</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={75}
+                      value={config.humanizeSpreadPct}
+                      onChange={(e) =>
+                        onChange((prev) => ({
+                          ...prev,
+                          humanizeSpreadPct: Math.max(0, Math.min(75, Number(e.target.value) || 0)),
+                        }))
+                      }
+                      className="w-14 rounded border border-zinc-800 bg-[#09090b] px-2 py-1 text-right font-mono tabular-nums text-white"
+                    />
+                  </label>
+                  <label className="flex items-center gap-2">
+                    <span className="text-zinc-400">Drift px</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={6}
+                      value={config.spatialJitterPx}
+                      onChange={(e) =>
+                        onChange((prev) => ({
+                          ...prev,
+                          spatialJitterPx: Math.max(0, Math.min(6, Number(e.target.value) || 0)),
+                        }))
+                      }
+                      className="w-14 rounded border border-zinc-800 bg-[#09090b] px-2 py-1 text-right font-mono tabular-nums text-white"
+                    />
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-1.5">
+                    <input
+                      type="checkbox"
+                      checked={config.fatiguePauseEnabled}
+                      onChange={(e) =>
+                        onChange((prev) => ({
+                          ...prev,
+                          fatiguePauseEnabled: e.target.checked,
+                        }))
+                      }
+                      className="h-3.5 w-3.5 accent-cyan-400"
+                    />
+                    <span>Short pauses</span>
+                  </label>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-mono text-zinc-400 tabular-nums" data-testid="click-wait-readout">
+                  {config.dutyCyclePct === 0
+                    ? `Tap: instant · Wait: ${formatDurationUs(timing.waitUs)}`
+                    : `Hold: ${formatDurationUs(timing.clickUs)} · Wait: ${formatDurationUs(timing.waitUs)}`}
+                </span>
+                {config.targetCps > 500 && (
+                  <span className="text-amber-400">Above 500 CPS may lag older games</span>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Mouse & Spot */}
+        <div className="rounded-xl border border-zinc-800 bg-[#111114] p-6 lg:col-span-6 space-y-4">
+          <div className="flex items-center justify-between border-b border-zinc-800/80 pb-3">
+            <h2 className="font-display text-base font-semibold text-white">Mouse &amp; Spot</h2>
+            <div
+              className="grid grid-cols-3 gap-1 rounded-md border border-zinc-800 bg-[#09090b] p-0.5"
+              role="group"
+              aria-label="Click type"
+            >
+              {(['single', 'double', 'hold'] as ClickType[]).map((ct) => (
+                <button
+                  key={ct}
+                  type="button"
+                  onClick={() =>
+                    onChange((prev) => ({
+                      ...prev,
+                      clickType: ct,
+                    }))
+                  }
+                  className={`rounded px-2.5 py-1 text-xs font-medium capitalize transition-colors whitespace-nowrap ${
+                    config.clickType === ct
+                      ? 'bg-cyan-400 text-zinc-950'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  {ct === 'hold' ? 'Hold Down' : ct}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 items-center gap-6 sm:grid-cols-12">
             <div className="flex justify-center sm:col-span-5">
               <InteractiveMousePainter
                 selectedButton={config.button}
@@ -598,8 +773,8 @@ export function ControlStudioView({
 
             <div className="space-y-4 sm:col-span-7">
               <div>
-                <p className="text-xs font-medium text-zinc-400">Mouse Button</p>
-                <div className="mt-2 grid grid-cols-3 gap-2">
+                <p className="text-xs font-medium text-zinc-400">Button</p>
+                <div className="mt-2 flex flex-wrap gap-1.5">
                   {buttonChoices.map((choice) => {
                     const active = config.button === choice.id;
                     return (
@@ -612,9 +787,9 @@ export function ControlStudioView({
                             button: choice.id,
                           }))
                         }
-                        className={`rounded-lg border px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                        className={`rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
                           active
-                            ? 'border-cyan-400 bg-cyan-500 text-zinc-950'
+                            ? 'border-cyan-400 bg-cyan-400 text-zinc-950'
                             : 'border-zinc-800 bg-[#09090b] text-zinc-300 hover:border-zinc-700 hover:text-white'
                         }`}
                       >
@@ -625,35 +800,36 @@ export function ControlStudioView({
                 </div>
               </div>
 
-              {showClickMode && (
-                <div className="space-y-3 border-t border-zinc-800 pt-3">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <div
-                      className="grid flex-1 grid-cols-2 gap-1 rounded-lg border border-zinc-800 bg-[#09090b] p-1"
-                      role="group"
-                      aria-label="Click location"
-                    >
-                      {(['cursor', 'fixed'] as PositionMode[]).map((pm) => (
-                        <button
-                          key={pm}
-                          type="button"
-                          onClick={() =>
-                            onChange((prev) => ({
-                              ...prev,
-                              positionMode: pm,
-                            }))
-                          }
-                          className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                            config.positionMode === pm
-                              ? 'bg-zinc-800 text-cyan-300'
-                              : 'text-zinc-400 hover:text-white'
-                          }`}
-                        >
-                          {pm === 'cursor' ? 'Current Cursor' : 'Fixed X / Y'}
-                        </button>
-                      ))}
-                    </div>
+              <div className="space-y-2.5 border-t border-zinc-800/80 pt-3">
+                <p className="text-xs font-medium text-zinc-400">Where to click</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div
+                    className="grid flex-1 grid-cols-3 gap-1 rounded-lg border border-zinc-800 bg-[#09090b] p-1"
+                    role="group"
+                    aria-label="Click location"
+                  >
+                    {(['cursor', 'fixed', 'sequence'] as PositionMode[]).map((pm) => (
+                      <button
+                        key={pm}
+                        type="button"
+                        onClick={() =>
+                          onChange((prev) => ({
+                            ...prev,
+                            positionMode: pm,
+                          }))
+                        }
+                        className={`rounded-md px-2 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                          config.positionMode === pm
+                            ? 'bg-zinc-800 text-cyan-300'
+                            : 'text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        {pm === 'cursor' ? 'Cursor' : pm === 'fixed' ? 'Fixed' : 'Multi'}
+                      </button>
+                    ))}
+                  </div>
 
+                  {config.positionMode !== 'cursor' && (
                     <button
                       ref={pickBtnRef}
                       type="button"
@@ -665,330 +841,150 @@ export function ControlStudioView({
                       }`}
                     >
                       <Crosshair className="h-3.5 w-3.5 text-cyan-400" aria-hidden="true" />
-                      <span>{isPickingCoord ? 'Click screen...' : 'Pick X/Y'}</span>
+                      <span>
+                        {isPickingCoord
+                          ? 'Click screen...'
+                          : config.positionMode === 'sequence'
+                            ? '+ Pick Spot'
+                            : 'Pick Spot'}
+                      </span>
                     </button>
-                  </div>
+                  )}
+                </div>
 
-                  {config.positionMode === 'fixed' && (
-                    <div className="grid grid-cols-2 gap-2">
-                      <label className="flex items-center gap-2 rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-1.5 font-mono text-xs text-zinc-400">
-                        <span>X</span>
-                        <input
-                          type="number"
-                          aria-label="Fixed X coordinate"
-                          value={config.fixedX}
-                          onChange={(e) =>
+                {config.positionMode === 'fixed' && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="flex items-center gap-2 rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-1.5 font-mono text-xs text-zinc-400">
+                      <span>X</span>
+                      <input
+                        type="number"
+                        aria-label="Fixed X coordinate"
+                        value={config.fixedX}
+                        onChange={(e) =>
+                          onChange((prev) => ({
+                            ...prev,
+                            fixedX: Number(e.target.value) || 0,
+                          }))
+                        }
+                        className="w-full bg-transparent text-right tabular-nums text-white focus:outline-none"
+                      />
+                    </label>
+                    <label className="flex items-center gap-2 rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-1.5 font-mono text-xs text-zinc-400">
+                      <span>Y</span>
+                      <input
+                        type="number"
+                        aria-label="Fixed Y coordinate"
+                        value={config.fixedY}
+                        onChange={(e) =>
+                          onChange((prev) => ({
+                            ...prev,
+                            fixedY: Number(e.target.value) || 0,
+                          }))
+                        }
+                        className="w-full bg-transparent text-right tabular-nums text-white focus:outline-none"
+                      />
+                    </label>
+                  </div>
+                )}
+
+                {config.positionMode === 'sequence' && (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-mono text-cyan-400 tabular-nums">
+                        {(config.waypoints ?? []).length} spots
+                      </span>
+                      {(config.waypoints ?? []).length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
                             onChange((prev) => ({
                               ...prev,
-                              fixedX: Number(e.target.value) || 0,
+                              waypoints: [],
                             }))
                           }
-                          className="w-full bg-transparent text-right text-white focus:outline-none"
-                        />
-                      </label>
-                      <label className="flex items-center gap-2 rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-1.5 font-mono text-xs text-zinc-400">
-                        <span>Y</span>
-                        <input
-                          type="number"
-                          aria-label="Fixed Y coordinate"
-                          value={config.fixedY}
-                          onChange={(e) =>
-                            onChange((prev) => ({
-                              ...prev,
-                              fixedY: Number(e.target.value) || 0,
-                            }))
-                          }
-                          className="w-full bg-transparent text-right text-white focus:outline-none"
-                        />
-                      </label>
+                          className="text-zinc-400 hover:text-white"
+                        >
+                          Clear
+                        </button>
+                      )}
                     </div>
-                  )}
-
-                  <div
-                    className="grid grid-cols-2 gap-1 rounded-lg border border-zinc-800 bg-[#09090b] p-1"
-                    role="group"
-                    aria-label="Injection backend"
-                  >
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onChange((prev) => ({
-                          ...prev,
-                          mode: prev.unlimitedAntiFreeze ? 'max_antifreeze' : 'target_cps',
-                        }))
-                      }
-                      className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                        config.mode !== 'background_hwnd'
-                          ? 'bg-zinc-800 text-cyan-300'
-                          : 'text-zinc-400 hover:text-white'
-                      }`}
-                    >
-                      SendInput (Fastest)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onChange((prev) => ({
-                          ...prev,
-                          mode: 'background_hwnd',
-                          unlimitedAntiFreeze: false,
-                        }))
-                      }
-                      className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                        config.mode === 'background_hwnd'
-                          ? 'bg-zinc-800 text-cyan-300'
-                          : 'text-zinc-400 hover:text-white'
-                      }`}
-                    >
-                      PostMessageW (BG)
-                    </button>
+                    {(config.waypoints ?? []).length > 0 && (
+                      <div className="divide-y divide-zinc-800/70 rounded-lg border border-zinc-800 bg-[#09090b]">
+                        {(config.waypoints ?? []).map((wp, idx) => (
+                          <div
+                            key={`${wp.x}-${wp.y}-${idx}`}
+                            className="flex items-center justify-between px-3 py-1.5 font-mono text-xs tabular-nums text-zinc-300"
+                          >
+                            <span>
+                              #{idx + 1} · {wp.x}, {wp.y}
+                            </span>
+                            <button
+                              type="button"
+                              aria-label={`Remove spot ${idx + 1}`}
+                              onClick={() =>
+                                onChange((prev) => ({
+                                  ...prev,
+                                  waypoints: (prev.waypoints ?? []).filter((_, i) => i !== idx),
+                                }))
+                              }
+                              className="text-zinc-500 hover:text-rose-400"
+                            >
+                              ×
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
+                )}
 
-                  {config.mode === 'background_hwnd' && (
-                    <input
-                      type="text"
-                      aria-label="Background target window title"
-                      value={config.targetHwndTitle}
-                      onChange={(e) =>
-                        onChange((prev) => ({
-                          ...prev,
-                          targetHwndTitle: e.target.value,
-                        }))
-                      }
-                      placeholder="Window title (e.g. CookieClicker)"
-                      className="w-full rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-1.5 font-mono text-xs text-white placeholder:text-zinc-500"
-                    />
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* 3. Click Rate */}
-        <div className="flex flex-col justify-between rounded-xl border border-zinc-800 bg-[#111114] p-6 lg:col-span-6">
-          <div className="space-y-5">
-            <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
-              <h2 className="font-display text-base font-semibold text-white">
-                03. Click Rate
-              </h2>
-              <span className="font-mono text-xs font-semibold text-cyan-400 tabular-nums">
-                {config.clickType === 'hold'
-                  ? 'HOLD MODE'
-                  : config.unlimitedAntiFreeze
-                    ? `UNLIMITED · ${estimatedNativeCps} CPS`
-                    : `${config.targetCps} CPS`}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-12 items-end">
-              <div className="sm:col-span-4">
-                <label htmlFor="studio-cps-input" className="block text-xs font-medium text-zinc-400">
-                  Clicks Per Second (CPS)
+                <label className="flex cursor-pointer items-center gap-2 text-xs text-zinc-300">
+                  <input
+                    type="checkbox"
+                    checked={config.mode === 'background_hwnd'}
+                    onChange={(e) =>
+                      onChange((prev) => ({
+                        ...prev,
+                        mode: e.target.checked
+                          ? 'background_hwnd'
+                          : prev.unlimitedAntiFreeze
+                            ? 'max_antifreeze'
+                            : 'target_cps',
+                      }))
+                    }
+                    className="h-3.5 w-3.5 accent-cyan-400"
+                  />
+                  <span>Click in background window</span>
                 </label>
-                <input
-                  id="studio-cps-input"
-                  type="number"
-                  min={1}
-                  max={10000}
-                  disabled={config.unlimitedAntiFreeze}
-                  value={config.targetCps}
-                  onChange={(e) => {
-                    const nextCps = Math.max(1, Math.min(10000, Number(e.target.value) || 1));
-                    onChange((prev) => ({
-                      ...prev,
-                      targetCps: nextCps,
-                    }));
-                  }}
-                  className="mt-1.5 w-full rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2 font-mono text-sm text-white disabled:opacity-40"
-                />
-              </div>
 
-              <div className="space-y-2 sm:col-span-8">
-                <div className="flex flex-wrap gap-1.5">
-                  {quickCpsPresets.map((cpsVal) => (
-                    <button
-                      key={cpsVal}
-                      type="button"
-                      onClick={() =>
-                        onChange((prev) => ({
-                          ...prev,
-                          unlimitedAntiFreeze: false,
-                          mode: prev.mode === 'max_antifreeze' ? 'target_cps' : prev.mode,
-                          targetCps: cpsVal,
-                        }))
-                      }
-                      className={`rounded-md border px-2.5 py-1 font-mono text-xs transition-colors ${
-                        !config.unlimitedAntiFreeze && config.targetCps === cpsVal
-                          ? 'border-cyan-500 bg-cyan-950/40 text-cyan-300'
-                          : 'border-zinc-800 bg-[#09090b] text-zinc-400 hover:text-white'
-                      }`}
-                    >
-                      {cpsVal}
-                    </button>
-                  ))}
-                </div>
-                <input
-                  aria-label="Target CPS slider"
-                  type="range"
-                  min={1}
-                  max={2500}
-                  step={1}
-                  disabled={config.unlimitedAntiFreeze}
-                  value={Math.min(2500, config.targetCps)}
-                  onChange={(e) => {
-                    const nextCps = Number(e.target.value);
-                    onChange((prev) => ({
-                      ...prev,
-                      targetCps: nextCps,
-                    }));
-                  }}
-                  className="w-full accent-cyan-400 disabled:opacity-40"
-                />
+                {config.mode === 'background_hwnd' && (
+                  <input
+                    type="text"
+                    aria-label="Background window title"
+                    value={config.targetHwndTitle}
+                    onChange={(e) =>
+                      onChange((prev) => ({
+                        ...prev,
+                        targetHwndTitle: e.target.value,
+                      }))
+                    }
+                    placeholder="Window title (e.g. Notepad)"
+                    className="w-full rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-1.5 font-mono text-xs text-white placeholder:text-zinc-500"
+                  />
+                )}
               </div>
-            </div>
-
-            <div className="flex flex-wrap gap-3">
-              <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-zinc-800 bg-[#09090b] px-3.5 py-2 text-xs text-zinc-200 hover:border-zinc-700">
-                <input
-                  type="checkbox"
-                  checked={config.unlimitedAntiFreeze}
-                  onChange={(e) =>
-                    onChange((prev) => ({
-                      ...prev,
-                      unlimitedAntiFreeze: e.target.checked,
-                      mode: e.target.checked ? 'max_antifreeze' : 'target_cps',
-                      batchSize: e.target.checked ? Math.max(4, prev.batchSize || 16) : 16,
-                    }))
-                  }
-                  className="h-4 w-4 accent-cyan-400"
-                />
-                <span>Unlimited (Tight Batch)</span>
-              </label>
-
-              <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-zinc-800 bg-[#09090b] px-3.5 py-2 text-xs text-zinc-200 hover:border-zinc-700">
-                <input
-                  type="checkbox"
-                  checked={config.gaussianJitterEnabled}
-                  disabled={config.unlimitedAntiFreeze}
-                  onChange={(e) =>
-                    onChange((prev) => ({
-                      ...prev,
-                      gaussianJitterEnabled: e.target.checked,
-                    }))
-                  }
-                  className="h-4 w-4 accent-cyan-400"
-                />
-                <span>Random (Gaussian Jitter)</span>
-              </label>
-            </div>
-
-            {config.unlimitedAntiFreeze ? (
-              <div>
-                <div className="flex items-center justify-between gap-3 text-xs">
-                  <label htmlFor="studio-batch-slider" className="font-medium text-zinc-300">
-                    SendInput Batch Pairs
-                  </label>
-                  <span className="font-mono text-cyan-400">{config.batchSize} pairs / call</span>
-                </div>
-                <input
-                  id="studio-batch-slider"
-                  type="range"
-                  min={1}
-                  max={32}
-                  step={1}
-                  value={Math.min(32, Math.max(1, config.batchSize))}
-                  onChange={(e) => {
-                    const nextBatch = Number(e.target.value);
-                    onChange((prev) => ({
-                      ...prev,
-                      batchSize: nextBatch,
-                    }));
-                  }}
-                  className="mt-2 w-full accent-cyan-400"
-                />
-              </div>
-            ) : (
-              <div>
-                <div className="flex items-center justify-between gap-3 text-xs">
-                  <label htmlFor="studio-duty-slider" className="font-medium text-zinc-300">
-                    Click Duty Cycle %
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <input
-                      aria-label="Click Duty Cycle percentage input"
-                      type="number"
-                      min={0}
-                      max={100}
-                      value={config.dutyCyclePct}
-                      onChange={(e) => {
-                        const parsed = Number(e.target.value);
-                        const nextDuty = Number.isFinite(parsed)
-                          ? Math.max(0, Math.min(100, parsed))
-                          : 0;
-                        onChange((prev) => ({
-                          ...prev,
-                          dutyCyclePct: nextDuty,
-                        }));
-                      }}
-                      className="w-16 rounded-md border border-zinc-800 bg-[#09090b] px-2 py-1 text-right font-mono text-xs text-white"
-                    />
-                    <span className="font-mono text-zinc-400">%</span>
-                  </div>
-                </div>
-                <input
-                  id="studio-duty-slider"
-                  type="range"
-                  min={0}
-                  max={100}
-                  step={1}
-                  value={config.dutyCyclePct}
-                  onChange={(e) => {
-                    const nextDuty = Number(e.target.value);
-                    onChange((prev) => ({
-                      ...prev,
-                      dutyCyclePct: nextDuty,
-                    }));
-                  }}
-                  className="mt-2 w-full accent-cyan-400"
-                />
-              </div>
-            )}
-
-            <div className="space-y-1.5">
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-[#09090b] px-4 py-3 font-mono text-xs tabular-nums">
-                <span className="text-zinc-400">Click / Wait:</span>
-                <span className="font-semibold text-cyan-400" data-testid="click-wait-readout">
-                  {config.unlimitedAntiFreeze
-                    ? 'Atomic [DOWN+UP] (0 µs hold)'
-                    : config.dutyCyclePct === 0
-                      ? `Atomic 0 µs / ${formatDurationUs(timing.waitUs)}`
-                      : `${formatDurationUs(timing.clickUs)} / ${formatDurationUs(timing.waitUs)}`}
-                </span>
-              </div>
-              {!config.unlimitedAntiFreeze && config.targetCps > 500 && (
-                <p className="text-xs text-amber-400">
-                  Caution (&gt;500 CPS): very fast event queues may overwhelm older apps or games.
-                </p>
-              )}
             </div>
           </div>
         </div>
 
-        {/* 4. Limits & Tray */}
-        <div className="flex flex-col justify-between rounded-xl border border-zinc-800 bg-[#111114] p-6 lg:col-span-6">
+        {/* Limits, App Options & Live Pad */}
+        <div className="rounded-xl border border-zinc-800 bg-[#111114] p-6 lg:col-span-6 flex flex-col justify-between space-y-5">
           <div className="space-y-4">
-            <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
-              <h2 className="font-display text-base font-semibold text-white">
-                04. Limits &amp; Tray
-              </h2>
-              <span className="inline-flex items-center gap-1.5 font-mono text-xs text-emerald-400">
-                <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Zero Network Calls</span>
-              </span>
-            </div>
+            <h2 className="border-b border-zinc-800/80 pb-3 font-display text-base font-semibold text-white">
+              Limits &amp; App
+            </h2>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-zinc-800 bg-[#09090b] px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <label className="flex cursor-pointer items-center gap-2.5 text-sm text-zinc-200">
                 <input
                   type="checkbox"
@@ -1001,43 +997,31 @@ export function ControlStudioView({
                   }
                   className="h-4 w-4 accent-cyan-400"
                 />
-                <span>Enable Click Limit</span>
+                <span>Stop after</span>
               </label>
 
-              <input
-                type="number"
-                aria-label="Maximum click count"
-                min={1}
-                max={10000000}
-                disabled={!config.clickLimitEnabled}
-                value={config.clickLimitCount}
-                onChange={(e) =>
-                  onChange((prev) => ({
-                    ...prev,
-                    clickLimitCount: Math.max(1, Number(e.target.value) || 1),
-                  }))
-                }
-                className="w-36 rounded-lg border border-zinc-800 bg-[#111114] px-3 py-1.5 text-right font-mono text-sm text-white disabled:opacity-40"
-              />
-            </div>
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2.5 text-xs text-zinc-200 hover:border-zinc-700">
+              <div className="flex items-center gap-2">
                 <input
-                  type="checkbox"
-                  checked={config.runOnStartup}
+                  type="number"
+                  aria-label="Maximum click count"
+                  min={1}
+                  max={10000000}
+                  disabled={!config.clickLimitEnabled}
+                  value={config.clickLimitCount}
                   onChange={(e) =>
                     onChange((prev) => ({
                       ...prev,
-                      runOnStartup: e.target.checked,
+                      clickLimitCount: Math.max(1, Number(e.target.value) || 1),
                     }))
                   }
-                  className="h-4 w-4 accent-cyan-400 shrink-0"
+                  className="w-32 rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-1.5 text-right font-mono text-sm tabular-nums text-white disabled:opacity-40"
                 />
-                <span>Autostart</span>
-              </label>
+                <span className="text-xs text-zinc-400">clicks</span>
+              </div>
+            </div>
 
-              <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2.5 text-xs text-zinc-200 hover:border-zinc-700">
+            <div className="flex flex-wrap gap-x-6 gap-y-2 border-t border-zinc-800/80 pt-4 text-xs text-zinc-200">
+              <label className="flex cursor-pointer items-center gap-2">
                 <input
                   type="checkbox"
                   checked={config.alwaysOnTop}
@@ -1049,10 +1033,25 @@ export function ControlStudioView({
                   }
                   className="h-4 w-4 accent-cyan-400 shrink-0"
                 />
-                <span>Always on Top</span>
+                <span>Keep on top</span>
               </label>
 
-              <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2.5 text-xs text-zinc-200 hover:border-zinc-700">
+              <label className="flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={config.runOnStartup}
+                  onChange={(e) =>
+                    onChange((prev) => ({
+                      ...prev,
+                      runOnStartup: e.target.checked,
+                    }))
+                  }
+                  className="h-4 w-4 accent-cyan-400 shrink-0"
+                />
+                <span>Start with Windows</span>
+              </label>
+
+              <label className="flex cursor-pointer items-center gap-2">
                 <input
                   type="checkbox"
                   checked={config.minimizeToTray}
@@ -1064,69 +1063,52 @@ export function ControlStudioView({
                   }
                   className="h-4 w-4 accent-cyan-400 shrink-0"
                 />
-                <span>Close X → Tray</span>
+                <span>Close (X) hides to tray</span>
               </label>
             </div>
+          </div>
 
-            <button
-              type="button"
-              onClick={() => setTrayPreviewMinimized((v) => !v)}
-              className={`inline-flex w-full items-center justify-center gap-2 rounded-lg border px-3.5 py-2.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                trayPreviewMinimized
-                  ? 'border-emerald-500/60 bg-emerald-950/30 text-emerald-300'
-                  : 'border-zinc-800 bg-[#09090b] text-zinc-200 hover:border-zinc-700'
-              }`}
-            >
-              <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>
-                {trayPreviewMinimized ? 'Tray Mode Active (0% CPU)' : 'Minimize to Tray'}
-              </span>
-            </button>
+          <div className="border-t border-zinc-800/80 pt-4">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-zinc-400">Live Test Pad</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setTestRunning(false);
+                  setTestClicks(0);
+                  setTestTimestamps([]);
+                }}
+                className="inline-flex items-center gap-1 text-xs text-zinc-400 hover:text-white"
+              >
+                <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                <span>Reset</span>
+              </button>
+            </div>
 
-            <div className="rounded-lg border border-zinc-800 bg-[#09090b] p-4">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-zinc-400">
-                  Live Click Meter
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTestRunning(false);
-                    setTestClicks(0);
-                    setTestTimestamps([]);
-                  }}
-                  className="inline-flex items-center gap-1 text-xs text-zinc-400 hover:text-white"
-                >
-                  <RotateCcw className="h-3 w-3" aria-hidden="true" />
-                  <span>Reset</span>
-                </button>
-              </div>
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-4">
+              <button
+                type="button"
+                data-testid="studio-click-pad"
+                onClick={handleManualArenaClick}
+                className="inline-flex items-center gap-2 rounded-lg border border-zinc-700 bg-[#09090b] px-4 py-2.5 text-xs font-medium text-white transition-colors hover:border-cyan-400 active:bg-cyan-950/30"
+              >
+                <Crosshair className="h-4 w-4 text-cyan-400" aria-hidden="true" />
+                <span>Click Here to Test</span>
+              </button>
 
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-4">
-                <button
-                  type="button"
-                  data-testid="studio-click-pad"
-                  onClick={handleManualArenaClick}
-                  className="inline-flex items-center gap-2 rounded-lg border border-dashed border-zinc-700 bg-[#111114] px-4 py-2.5 text-xs font-medium text-white hover:border-cyan-400 active:bg-cyan-950/30"
-                >
-                  <Crosshair className="h-4 w-4 text-cyan-400" aria-hidden="true" />
-                  <span>Test Click Pad</span>
-                </button>
-
-                <div className="flex items-center gap-5 font-mono text-xs tabular-nums">
-                  <div>
-                    <p className="text-zinc-500">Live Speed</p>
-                    <p className="text-base font-semibold text-cyan-400">
-                      {config.clickType === 'hold' && testRunning ? 'HOLDING' : `${liveBrowserCps} CPS`}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-zinc-500">Dispatched</p>
-                    <p className="text-base font-semibold text-white">
-                      {testClicks}
-                      {config.clickLimitEnabled ? ` / ${config.clickLimitCount}` : ''}
-                    </p>
-                  </div>
+              <div className="flex items-center gap-6 font-mono text-xs tabular-nums">
+                <div>
+                  <p className="text-zinc-500">Speed</p>
+                  <p className="text-base font-semibold text-cyan-400">
+                    {config.clickType === 'hold' && testRunning ? 'HOLDING' : `${liveBrowserCps} CPS`}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-zinc-500">Clicks</p>
+                  <p className="text-base font-semibold text-white">
+                    {testClicks}
+                    {config.clickLimitEnabled ? ` / ${config.clickLimitCount}` : ''}
+                  </p>
                 </div>
               </div>
             </div>

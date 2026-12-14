@@ -55,8 +55,8 @@ export function estimateDeliveredCps(config: HyperClickConfig): number {
   const isUnlimited = config.unlimitedAntiFreeze || config.mode === 'max_antifreeze';
   const multiplier = config.clickType === 'double' ? 2 : 1;
   if (isUnlimited) {
-    const batch = Math.max(1, Math.min(32, config.batchSize));
-    return Number(Math.min(120000, batch * 4500).toFixed(0));
+    const batch = Math.max(1, Math.min(128, config.batchSize));
+    return Number(Math.min(250000, batch * 4500).toFixed(0));
   }
   return Math.min(10000, config.targetCps * multiplier);
 }
@@ -88,6 +88,54 @@ export function sampleGaussianUs(
   const z = Math.sqrt(-2.0 * Math.log(u1)) * Math.cos(2.0 * Math.PI * u2);
   const clamped = Math.max(-3.0, Math.min(3.0, z));
   return clamped * stdDevUs;
+}
+
+/**
+ * Right-skewed log-normal timing model preserving expected mean while
+ * enforcing physiological lower bounds and natural human right tail.
+ */
+export function sampleLogNormalUs(
+  rng: () => number,
+  baseUs: number,
+  spreadPct: number,
+  stdDevUs: number = 0
+): number {
+  if (baseUs <= 0) return 0;
+  const cvFromPct = Math.min(75, Math.max(0, spreadPct)) / 100;
+  const cvFromUs = stdDevUs > 0 ? stdDevUs / baseUs : 0;
+  const cv = Math.min(0.85, Math.max(cvFromPct, cvFromUs));
+  if (cv <= 0.001) return Math.round(baseUs);
+  const u1 = Math.max(1e-7, rng());
+  const u2 = rng();
+  const z = Math.max(
+    -2.8,
+    Math.min(3.0, Math.sqrt(-2.0 * Math.log(u1)) * Math.cos(2.0 * Math.PI * u2))
+  );
+  const sigmaLn = Math.sqrt(Math.log(1 + cv * cv));
+  const muLn = Math.log(baseUs) - 0.5 * sigmaLn * sigmaLn;
+  return Math.round(Math.max(20, Math.exp(muLn + sigmaLn * z)));
+}
+
+/**
+ * Bounded Gaussian spatial micro-tremor within +/- radiusPx.
+ */
+export function sampleSpatialOffset(
+  rng: () => number,
+  radiusPx: number
+): { ox: number; oy: number } {
+  const r = Math.min(6, Math.max(0, Math.floor(radiusPx)));
+  if (r === 0) return { ox: 0, oy: 0 };
+  const sigma = r * 0.45;
+  const boxZ = () => {
+    const u1 = Math.max(1e-7, rng());
+    const u2 = rng();
+    return Math.sqrt(-2.0 * Math.log(u1)) * Math.cos(2.0 * Math.PI * u2);
+  };
+  const clampRound = (v: number) => Math.max(-r, Math.min(r, Math.round(v)));
+  return {
+    ox: clampRound(boxZ() * sigma),
+    oy: clampRound(boxZ() * sigma),
+  };
 }
 
 /**

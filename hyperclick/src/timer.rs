@@ -118,6 +118,7 @@ fn load_ntdll() -> Option<&'static NtdllTimerApi> {
 }
 
 const AVRT_PRIORITY_HIGH: i32 = 1;
+const AVRT_PRIORITY_CRITICAL: i32 = 2;
 
 pub struct ThreadLatencyGuard {
     mmcss_handle: isize,
@@ -226,7 +227,7 @@ unsafe fn disable_thread_eco_qos(thread: HANDLE) {
     );
 }
 
-pub fn optimize_engine_thread() -> ThreadLatencyGuard {
+fn optimize_thread_with_mmcss(avrt_priority: i32) -> ThreadLatencyGuard {
     unsafe {
         let thread = GetCurrentThread();
         disable_thread_eco_qos(thread);
@@ -240,7 +241,7 @@ pub fn optimize_engine_thread() -> ThreadLatencyGuard {
             let mut task_index: u32 = 0;
             let handle = (avrt.set_chars)(task_name.as_ptr(), &mut task_index);
             if handle != 0 {
-                let _ = (avrt.set_prio)(handle, AVRT_PRIORITY_HIGH);
+                let _ = (avrt.set_prio)(handle, avrt_priority);
             }
             (handle, Some(avrt.revert))
         } else {
@@ -253,6 +254,14 @@ pub fn optimize_engine_thread() -> ThreadLatencyGuard {
     }
 }
 
+pub fn optimize_engine_thread() -> ThreadLatencyGuard {
+    optimize_thread_with_mmcss(AVRT_PRIORITY_HIGH)
+}
+
+pub fn optimize_unlimited_thread() -> ThreadLatencyGuard {
+    optimize_thread_with_mmcss(AVRT_PRIORITY_CRITICAL)
+}
+
 pub fn optimize_hook_thread() {
     unsafe {
         let thread = GetCurrentThread();
@@ -261,6 +270,7 @@ pub fn optimize_hook_thread() {
     }
 }
 
+#[allow(dead_code)]
 #[inline(always)]
 pub fn cooperative_yield() {
     unsafe {

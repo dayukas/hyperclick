@@ -31,7 +31,14 @@ function toRustClickTypeVariant(clickType: HyperClickConfig['clickType']): strin
 }
 
 function toRustPositionModeVariant(posMode: HyperClickConfig['positionMode']): string {
-  return posMode === 'fixed' ? 'PositionMode::Fixed' : 'PositionMode::Cursor';
+  switch (posMode) {
+    case 'fixed':
+      return 'PositionMode::Fixed';
+    case 'sequence':
+      return 'PositionMode::Sequence';
+    default:
+      return 'PositionMode::Cursor';
+  }
 }
 
 function toRustClickModeVariant(mode: HyperClickConfig['mode']): string {
@@ -128,6 +135,10 @@ function renderConfigRs(baseConfigRs: string, config: HyperClickConfig): string 
     .map((app) => `"${escapeTomlString(app)}".to_string()`)
     .join(', ');
 
+  const waypointsRust = (config.waypoints ?? [])
+    .map((wp) => `ClickWaypoint { x: ${Math.round(wp.x)}, y: ${Math.round(wp.y)} }`)
+    .join(', ');
+
   const defaultImpl = `impl Default for HyperClickConfig {
     fn default() -> Self {
         Self {
@@ -141,6 +152,7 @@ function renderConfigRs(baseConfigRs: string, config: HyperClickConfig): string 
             position_mode: ${toRustPositionModeVariant(config.positionMode)},
             fixed_x: ${config.fixedX},
             fixed_y: ${config.fixedY},
+            waypoints: vec![${waypointsRust}],
             trigger_mode: ${toRustTriggerModeVariant(config.triggerMode)},
             hotkey_label: "${escapeTomlString(config.hotkey)}".to_string(),
             hotkey_vk: ${vkHex},
@@ -151,6 +163,9 @@ function renderConfigRs(baseConfigRs: string, config: HyperClickConfig): string 
             sound_feedback: ${config.soundFeedback},
             gaussian_jitter_enabled: ${config.gaussianJitterEnabled},
             jitter_std_dev_us: ${config.jitterStdDevUs},
+            humanize_spread_pct: ${config.humanizeSpreadPct ?? 18},
+            spatial_jitter_px: ${config.spatialJitterPx ?? 0},
+            fatigue_pause_enabled: ${config.fatiguePauseEnabled ?? false},
             anti_freeze_queue_limit: ${config.antiFreezeQueueLimit},
             batch_size: ${config.batchSize},
             ignore_timer_power_throttling: ${config.ignoreTimerPowerThrottling},
@@ -185,6 +200,9 @@ function renderHyperclickToml(config: HyperClickConfig): string {
   const selectedAppsToml = config.selectedApps
     .map((app) => `"${escapeTomlString(app)}"`)
     .join(', ');
+  const waypointsToml = (config.waypoints ?? [])
+    .map((wp) => `{ x = ${Math.round(wp.x)}, y = ${Math.round(wp.y)} }`)
+    .join(', ');
 
   return `# HyperClick Rust Configuration (Zero Telemetry)
 profile_name = "${escapeTomlString(config.profileName)}"
@@ -197,6 +215,7 @@ click_type = "${config.clickType}"
 position_mode = "${config.positionMode}"
 fixed_x = ${config.fixedX}
 fixed_y = ${config.fixedY}
+waypoints = [${waypointsToml}]
 trigger_mode = "${config.triggerMode}"
 hotkey_label = "${escapeTomlString(config.hotkey)}"
 hotkey_vk = ${vkNumeric}
@@ -207,6 +226,9 @@ always_on_top = ${config.alwaysOnTop}
 sound_feedback = ${config.soundFeedback}
 gaussian_jitter_enabled = ${config.gaussianJitterEnabled}
 jitter_std_dev_us = ${config.jitterStdDevUs}
+humanize_spread_pct = ${config.humanizeSpreadPct ?? 18}
+spatial_jitter_px = ${config.spatialJitterPx ?? 0}
+fatigue_pause_enabled = ${config.fatiguePauseEnabled ?? false}
 anti_freeze_queue_limit = ${config.antiFreezeQueueLimit}
 batch_size = ${config.batchSize}
 ignore_timer_power_throttling = ${config.ignoreTimerPowerThrottling}
@@ -279,7 +301,7 @@ export function generateRustCrate(config: HyperClickConfig): RustCrateFile[] {
     {
       path: 'src/engine.rs',
       language: 'rust',
-      summary: 'P-Core MMCSS lock-free QPC pacing, SwitchToThread anti-freeze & 128-byte cache-padded telemetry',
+      summary: 'P-Core MMCSS QPC pacing + dedicated TIME_CRITICAL zero-sleep SpinLock Unlimited worker',
       content: engineRs,
     },
     {
@@ -291,13 +313,13 @@ export function generateRustCrate(config: HyperClickConfig): RustCrateFile[] {
     {
       path: 'src/injector.rs',
       language: 'rust',
-      summary: 'Stack [INPUT; 64] SendInput batches, 65536 NOCOALESCE Fixed X/Y & RealChildWindowFromPoint',
+      summary: 'Cached PreparedBatch [INPUT; 256] SendInput, cached virtual screen bounds & RealChildWindowFromPoint',
       content: injectorRs,
     },
     {
       path: 'src/hooks.rs',
       language: 'rust',
-      summary: 'Dynamic WH_MOUSE_LL unhooking on keyboard hotkeys, TIME_CRITICAL WH_KEYBOARD_LL & optional Esc fail-safe',
+      summary: 'Dynamic WH_MOUSE_LL unhooking, TIME_CRITICAL GetAsyncKeyState poller & Esc fail-safe',
       content: hooksRs,
     },
     {
@@ -309,13 +331,13 @@ export function generateRustCrate(config: HyperClickConfig): RustCrateFile[] {
     {
       path: 'src/tray.rs',
       language: 'rust',
-      summary: 'tray-icon controller with clean WM_QUIT Exit & programmatic 16x16 cyan/black icon',
+      summary: 'tray-icon controller with cyan/emerald active icon sync & clean WM_QUIT Exit',
       content: trayRs,
     },
     {
       path: 'src/config.rs',
       language: 'rust',
-      summary: 'HyperClickConfig, AtomicEngineConfig, subfolder/git root discovery & HKCU Windows Autostart',
+      summary: 'HyperClickConfig, AtomicEngineConfig, presets, waypoints & HKCU Windows Autostart',
       content: configRs,
     },
     {

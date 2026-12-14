@@ -1,8 +1,13 @@
 export type ClickButton = 'left' | 'right' | 'middle' | 'x1' | 'x2';
 export type ClickType = 'single' | 'double' | 'hold';
 export type ClickMode = 'target_cps' | 'max_antifreeze' | 'background_hwnd';
-export type PositionMode = 'cursor' | 'fixed';
+export type PositionMode = 'cursor' | 'fixed' | 'sequence';
 export type TriggerMode = 'toggle' | 'hold';
+
+export interface ClickWaypoint {
+  x: number;
+  y: number;
+}
 
 export interface HyperClickConfig {
   profileName: string;
@@ -15,6 +20,7 @@ export interface HyperClickConfig {
   positionMode: PositionMode;
   fixedX: number;
   fixedY: number;
+  waypoints: ClickWaypoint[];
   triggerMode: TriggerMode;
   hotkey: string;
   hotkeyVkHex: string;
@@ -24,6 +30,9 @@ export interface HyperClickConfig {
   soundFeedback: boolean;
   gaussianJitterEnabled: boolean;
   jitterStdDevUs: number;
+  humanizeSpreadPct: number;
+  spatialJitterPx: number;
+  fatiguePauseEnabled: boolean;
   antiFreezeQueueLimit: number;
   batchSize: number;
   ignoreTimerPowerThrottling: boolean;
@@ -51,6 +60,7 @@ export const DEFAULT_HYPERCLICK_CONFIG: HyperClickConfig = {
   positionMode: 'cursor',
   fixedX: 960,
   fixedY: 540,
+  waypoints: [],
   triggerMode: 'hold',
   hotkey: 'XBUTTON2',
   hotkeyVkHex: '0x06',
@@ -60,8 +70,11 @@ export const DEFAULT_HYPERCLICK_CONFIG: HyperClickConfig = {
   soundFeedback: true,
   gaussianJitterEnabled: false,
   jitterStdDevUs: 120,
+  humanizeSpreadPct: 18,
+  spatialJitterPx: 0,
+  fatiguePauseEnabled: false,
   antiFreezeQueueLimit: 24,
-  batchSize: 16,
+  batchSize: 32,
   ignoreTimerPowerThrottling: true,
   windowFilterEnabled: false,
   windowFilterPattern: 'Minecraft',
@@ -90,8 +103,11 @@ export const PRESET_PROFILES: Record<string, Partial<HyperClickConfig>> = {
     hotkeyVkHex: '0x06',
     gaussianJitterEnabled: false,
     jitterStdDevUs: 0,
+    humanizeSpreadPct: 18,
+    spatialJitterPx: 0,
+    fatiguePauseEnabled: false,
     antiFreezeQueueLimit: 24,
-    batchSize: 16,
+    batchSize: 32,
   },
   ultra_1000: {
     profileName: 'Ultra 1,000 CPS',
@@ -106,11 +122,14 @@ export const PRESET_PROFILES: Record<string, Partial<HyperClickConfig>> = {
     hotkeyVkHex: '0x06',
     gaussianJitterEnabled: false,
     jitterStdDevUs: 120,
+    humanizeSpreadPct: 18,
+    spatialJitterPx: 0,
+    fatiguePauseEnabled: false,
     antiFreezeQueueLimit: 24,
-    batchSize: 16,
+    batchSize: 32,
   },
   max_antifreeze: {
-    profileName: 'Max Anti-Freeze',
+    profileName: 'Max Batch',
     mode: 'max_antifreeze',
     targetCps: 5000,
     unlimitedAntiFreeze: true,
@@ -122,8 +141,11 @@ export const PRESET_PROFILES: Record<string, Partial<HyperClickConfig>> = {
     hotkeyVkHex: '0x75',
     gaussianJitterEnabled: false,
     jitterStdDevUs: 0,
+    humanizeSpreadPct: 0,
+    spatialJitterPx: 0,
+    fatiguePauseEnabled: false,
     antiFreezeQueueLimit: 32,
-    batchSize: 16,
+    batchSize: 64,
   },
   humanized_20: {
     profileName: 'Humanized 20 CPS',
@@ -138,6 +160,9 @@ export const PRESET_PROFILES: Record<string, Partial<HyperClickConfig>> = {
     hotkeyVkHex: '0x01',
     gaussianJitterEnabled: true,
     jitterStdDevUs: 3200,
+    humanizeSpreadPct: 24,
+    spatialJitterPx: 2,
+    fatiguePauseEnabled: true,
     antiFreezeQueueLimit: 12,
     batchSize: 1,
   },

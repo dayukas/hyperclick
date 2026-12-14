@@ -1,15 +1,15 @@
 use crate::config::{
     find_git_repo_root, parse_github_repo, resolve_crate_dir, set_run_on_startup,
-    AtomicEngineConfig, ClickButton, ClickMode, ClickType, HyperClickConfig, PositionMode,
-    TriggerMode,
+    AtomicEngineConfig, ClickButton, ClickMode, ClickType, ClickWaypoint, HyperClickConfig,
+    PositionMode, TriggerMode,
 };
-use crate::engine::EngineTelemetry;
+use crate::engine::{wake_unlimited_worker, EngineTelemetry};
 use crate::hooks::{
     begin_coord_pick, begin_hotkey_capture, is_capturing_hotkey, is_clicker_active,
     poll_captured_hotkey, poll_picked_coord, set_clicker_active, shutdown_hooks,
     update_hook_binding,
 };
-use crate::tray::TrayController;
+use crate::tray::{ensure_main_hwnd_captured, hide_main_window, TrayController};
 use crate::window_filter::{enumerate_open_apps, OpenAppEntry};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Rounding, Sense, Stroke, Vec2};
 use std::os::windows::process::CommandExt;
@@ -21,52 +21,75 @@ use std::sync::{Arc, Mutex};
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 const BG_OBSIDIAN: Color32 = Color32::from_rgb(9, 9, 11);
-const BG_CARD: Color32 = Color32::from_rgb(17, 17, 20);
-const BG_RECESSED: Color32 = Color32::from_rgb(12, 12, 15);
-const BORDER_SUBTLE: Color32 = Color32::from_rgb(38, 38, 45);
+const BG_SURFACE: Color32 = Color32::from_rgb(17, 17, 22);
+const BG_CONTROL: Color32 = Color32::from_rgb(26, 26, 33);
+const BG_CONTROL_HOVER: Color32 = Color32::from_rgb(36, 36, 46);
+const BORDER_HAIRLINE: Color32 = Color32::from_rgb(32, 32, 40);
 const CYAN_ACCENT: Color32 = Color32::from_rgb(34, 211, 238);
 const CYAN_DEEP_FILL: Color32 = Color32::from_rgb(8, 51, 68);
 const CRIMSON_ACCENT: Color32 = Color32::from_rgb(225, 29, 72);
 const EMERALD_ACCENT: Color32 = Color32::from_rgb(16, 185, 129);
 const AMBER_ACCENT: Color32 = Color32::from_rgb(245, 158, 11);
-const TEXT_MUTED: Color32 = Color32::from_rgb(156, 163, 175);
+const TEXT_PRIMARY: Color32 = Color32::from_rgb(244, 244, 245);
+const TEXT_MUTED: Color32 = Color32::from_rgb(142, 149, 162);
 
 fn format_duration_us(us: f64) -> String {
     if us <= 0.05 {
-        "0 µs".to_string()
+        "instant".to_string()
     } else if us < 1_000.0 {
-        format!("{us:.1} µs")
+        format!("{us:.0} µs")
     } else if us < 1_000_000.0 {
         format!("{:.2} ms", us / 1_000.0)
     } else if us < 60_000_000.0 {
         format!("{:.2} s", us / 1_000_000.0)
     } else {
-        format!("{:.2} min", us / 60_000_000.0)
+        format!("{:.1} min", us / 60_000_000.0)
     }
 }
 
-fn segmented_chip(ui: &mut egui::Ui, label: &str, active: bool) -> egui::Response {
-    let text_color = if active {
-        BG_OBSIDIAN
-    } else {
-        Color32::from_rgb(212, 212, 216)
-    };
-    let fill = if active {
-        CYAN_ACCENT
-    } else {
-        Color32::from_rgb(22, 22, 27)
-    };
-    let stroke = if active {
-        Stroke::new(1.0_f32, Color32::from_rgb(103, 232, 249))
-    } else {
-        Stroke::new(1.0_f32, Color32::from_rgb(44, 44, 52))
-    };
+fn seg_button(ui: &mut egui::Ui, label: &str, active: bool, min_w: f32) -> egui::Response {
+    let text_color = if active { BG_OBSIDIAN } else { TEXT_PRIMARY };
+    let fill = if active { CYAN_ACCENT } else { Color32::TRANSPARENT };
     ui.add(
         egui::Button::new(egui::RichText::new(label).size(11.5_f32).strong().color(text_color))
             .fill(fill)
-            .stroke(stroke)
-            .min_size(Vec2::new(46.0_f32, 24.0_f32)),
+            .stroke(Stroke::NONE)
+            .rounding(Rounding::same(5.0_f32))
+            .min_size(Vec2::new(min_w, 22.0_f32)),
     )
+}
+
+fn seg_track(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::none()
+        .fill(BG_OBSIDIAN)
+        .rounding(Rounding::same(7.0_f32))
+        .inner_margin(3.0_f32)
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(2.0_f32, 0.0_f32);
+            ui.horizontal(add_contents);
+        });
+}
+
+fn chip_button(ui: &mut egui::Ui, label: &str, active: bool, min_w: f32) -> egui::Response {
+    let text_color = if active {
+        BG_OBSIDIAN
+    } else {
+        Color32::from_rgb(212, 212, 218)
+    };
+    let fill = if active { CYAN_ACCENT } else { BG_CONTROL };
+    ui.add(
+        egui::Button::new(egui::RichText::new(label).size(11.5_f32).strong().color(text_color))
+            .fill(fill)
+            .stroke(Stroke::NONE)
+            .rounding(Rounding::same(6.0_f32))
+            .min_size(Vec2::new(min_w, 24.0_f32)),
+    )
+}
+
+fn section_divider(ui: &mut egui::Ui) {
+    let rect = ui.allocate_space(Vec2::new(ui.available_width(), 1.0_f32)).1;
+    ui.painter()
+        .line_segment([rect.left_center(), rect.right_center()], Stroke::new(1.0_f32, BORDER_HAIRLINE));
 }
 
 pub struct HyperClickApp {
@@ -80,7 +103,6 @@ pub struct HyperClickApp {
     picking_coord: bool,
     show_choose_apps: bool,
     app_search_query: String,
-    show_advanced_position: bool,
     show_updates: bool,
     github_token: String,
     local_exe_path: String,
@@ -101,35 +123,44 @@ impl HyperClickApp {
         let mut visuals = egui::Visuals::dark();
         visuals.extreme_bg_color = BG_OBSIDIAN;
         visuals.panel_fill = BG_OBSIDIAN;
-        visuals.window_fill = BG_CARD;
-        visuals.faint_bg_color = Color32::from_rgb(20, 20, 24);
-        visuals.widgets.noninteractive.bg_fill = BG_CARD;
-        visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, BORDER_SUBTLE);
+        visuals.window_fill = BG_SURFACE;
+        visuals.faint_bg_color = Color32::from_rgb(21, 21, 27);
+        visuals.window_rounding = Rounding::same(10.0_f32);
+        visuals.window_stroke = Stroke::new(1.0_f32, BORDER_HAIRLINE);
+        visuals.slider_trailing_fill = true;
+
+        visuals.widgets.noninteractive.bg_fill = BG_SURFACE;
+        visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, BORDER_HAIRLINE);
         visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, TEXT_MUTED);
-        visuals.widgets.inactive.bg_fill = Color32::from_rgb(24, 24, 29);
-        visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(24, 24, 29);
-        visuals.widgets.inactive.bg_stroke =
-            Stroke::new(1.0_f32, Color32::from_rgb(46, 46, 54));
-        visuals.widgets.inactive.fg_stroke =
-            Stroke::new(1.0_f32, Color32::from_rgb(228, 228, 231));
+        visuals.widgets.noninteractive.rounding = Rounding::same(8.0_f32);
+
+        visuals.widgets.inactive.bg_fill = BG_CONTROL;
+        visuals.widgets.inactive.weak_bg_fill = BG_CONTROL;
+        visuals.widgets.inactive.bg_stroke = Stroke::NONE;
+        visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
         visuals.widgets.inactive.rounding = Rounding::same(6.0_f32);
-        visuals.widgets.hovered.bg_fill = Color32::from_rgb(32, 32, 40);
-        visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(32, 32, 40);
+
+        visuals.widgets.hovered.bg_fill = BG_CONTROL_HOVER;
+        visuals.widgets.hovered.weak_bg_fill = BG_CONTROL_HOVER;
         visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, CYAN_ACCENT);
         visuals.widgets.hovered.fg_stroke = Stroke::new(1.2_f32, Color32::WHITE);
         visuals.widgets.hovered.rounding = Rounding::same(6.0_f32);
+
         visuals.widgets.active.bg_fill = CYAN_DEEP_FILL;
         visuals.widgets.active.weak_bg_fill = CYAN_DEEP_FILL;
         visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, CYAN_ACCENT);
+        visuals.widgets.active.fg_stroke = Stroke::new(1.2_f32, Color32::WHITE);
         visuals.widgets.active.rounding = Rounding::same(6.0_f32);
-        visuals.selection.bg_fill = Color32::from_rgb(6, 182, 212);
+
+        visuals.selection.bg_fill = CYAN_ACCENT;
         visuals.selection.stroke = Stroke::new(1.2_f32, BG_OBSIDIAN);
         cc.egui_ctx.set_visuals(visuals);
 
         cc.egui_ctx.style_mut(|style| {
-            style.spacing.item_spacing = Vec2::new(8.0_f32, 6.0_f32);
-            style.spacing.button_padding = Vec2::new(9.0_f32, 4.0_f32);
-            style.spacing.slider_width = 190.0_f32;
+            style.spacing.item_spacing = Vec2::new(8.0_f32, 7.0_f32);
+            style.spacing.button_padding = Vec2::new(10.0_f32, 4.5_f32);
+            style.spacing.interact_size.y = 24.0_f32;
+            style.spacing.slider_width = 220.0_f32;
         });
 
         if config.always_on_top {
@@ -139,8 +170,6 @@ impl HyperClickApp {
 
         let hidden_in_tray = Arc::new(AtomicBool::new(false));
         let tray = TrayController::init(cc.egui_ctx.clone(), hidden_in_tray.clone(), shutdown.clone());
-        let show_advanced_position =
-            config.position_mode == PositionMode::Fixed || config.mode == ClickMode::BackgroundHwnd;
 
         Self {
             config,
@@ -153,7 +182,6 @@ impl HyperClickApp {
             picking_coord: false,
             show_choose_apps: false,
             app_search_query: String::new(),
-            show_advanced_position,
             show_updates: false,
             github_token: String::new(),
             local_exe_path: String::new(),
@@ -167,6 +195,7 @@ impl HyperClickApp {
     fn trigger_clean_exit(&mut self, ctx: &egui::Context) {
         set_clicker_active(false);
         self.shutdown.store(true, Ordering::Release);
+        wake_unlimited_worker();
         self.hidden_in_tray.store(false, Ordering::Release);
         shutdown_hooks();
         self._tray = None;
@@ -543,59 +572,52 @@ impl HyperClickApp {
 
     fn draw_interactive_mouse(ui: &mut egui::Ui, selected: &mut ClickButton) -> bool {
         let mut changed = false;
-        let desired_size = Vec2::new(136.0_f32, 152.0_f32);
+        let desired_size = Vec2::new(124.0_f32, 138.0_f32);
         let (rect, response) = ui.allocate_exact_size(desired_size, Sense::click());
         let painter = ui.painter_at(rect);
         let hover_pos = response.hover_pos();
 
-        let body = rect.shrink2(Vec2::new(12.0_f32, 4.0_f32));
+        let body = rect.shrink2(Vec2::new(14.0_f32, 4.0_f32));
         let shell_rounding = Rounding {
-            nw: 36.0_f32,
-            ne: 36.0_f32,
-            sw: 46.0_f32,
-            se: 46.0_f32,
+            nw: 34.0_f32,
+            ne: 34.0_f32,
+            sw: 44.0_f32,
+            se: 44.0_f32,
         };
-        // Outer ergonomic chassis + recessed base shadow
-        painter.rect_filled(body.expand(1.5_f32), shell_rounding, Color32::from_rgb(13, 13, 17));
-        painter.rect_filled(body, shell_rounding, BG_OBSIDIAN);
-        painter.rect_stroke(body, shell_rounding, Stroke::new(1.5_f32, Color32::from_rgb(56, 56, 66)));
-
-        // Subtle thumb groove along left wall so side buttons sit flush inside the silhouette
-        let groove_rect = Rect::from_min_max(
-            Pos2::new(body.left() - 1.5_f32, body.top() + 58.0_f32),
-            Pos2::new(body.left() + 9.5_f32, body.top() + 114.0_f32),
+        painter.rect_filled(body, shell_rounding, Color32::from_rgb(11, 11, 14));
+        painter.rect_stroke(
+            body,
+            shell_rounding,
+            Stroke::new(1.2_f32, Color32::from_rgb(48, 48, 58)),
         );
-        painter.rect_filled(groove_rect, Rounding::same(4.0_f32), Color32::from_rgb(14, 14, 18));
 
         let left_rect = Rect::from_min_max(
-            Pos2::new(body.left() + 7.0_f32, body.top() + 7.0_f32),
-            Pos2::new(body.center().x - 10.5_f32, body.top() + 62.0_f32),
+            Pos2::new(body.left() + 5.0_f32, body.top() + 5.0_f32),
+            Pos2::new(body.center().x - 9.0_f32, body.top() + 54.0_f32),
         );
         let mid_rect = Rect::from_min_max(
-            Pos2::new(body.center().x - 8.5_f32, body.top() + 14.0_f32),
-            Pos2::new(body.center().x + 8.5_f32, body.top() + 54.0_f32),
+            Pos2::new(body.center().x - 7.0_f32, body.top() + 12.0_f32),
+            Pos2::new(body.center().x + 7.0_f32, body.top() + 48.0_f32),
         );
         let right_rect = Rect::from_min_max(
-            Pos2::new(body.center().x + 10.5_f32, body.top() + 7.0_f32),
-            Pos2::new(body.right() - 7.0_f32, body.top() + 62.0_f32),
+            Pos2::new(body.center().x + 9.0_f32, body.top() + 5.0_f32),
+            Pos2::new(body.right() - 5.0_f32, body.top() + 54.0_f32),
         );
-        // Contoured flush side thumb buttons nested into the left groove
         let x2_rect = Rect::from_min_max(
-            Pos2::new(body.left() - 0.5_f32, body.top() + 60.0_f32),
-            Pos2::new(body.left() + 8.5_f32, body.top() + 85.0_f32),
+            Pos2::new(body.left() - 6.0_f32, body.top() + 52.0_f32),
+            Pos2::new(body.left() + 6.0_f32, body.top() + 74.0_f32),
         );
         let x1_rect = Rect::from_min_max(
-            Pos2::new(body.left() - 0.5_f32, body.top() + 87.5_f32),
-            Pos2::new(body.left() + 8.5_f32, body.top() + 112.5_f32),
+            Pos2::new(body.left() - 6.0_f32, body.top() + 77.0_f32),
+            Pos2::new(body.left() + 6.0_f32, body.top() + 99.0_f32),
         );
 
-        // Palm deck seam
         painter.line_segment(
             [
-                Pos2::new(body.left() + 11.0_f32, body.top() + 66.5_f32),
-                Pos2::new(body.right() - 7.0_f32, body.top() + 66.5_f32),
+                Pos2::new(body.left() + 8.0_f32, body.top() + 58.5_f32),
+                Pos2::new(body.right() - 6.0_f32, body.top() + 58.5_f32),
             ],
-            Stroke::new(1.0_f32, Color32::from_rgb(36, 36, 44)),
+            Stroke::new(1.0_f32, Color32::from_rgb(32, 32, 40)),
         );
 
         let regions = [
@@ -604,9 +626,9 @@ impl HyperClickApp {
                 ClickButton::Left,
                 Rounding {
                     nw: 26.0_f32,
-                    ne: 7.0_f32,
-                    sw: 8.0_f32,
-                    se: 8.0_f32,
+                    ne: 5.0_f32,
+                    sw: 6.0_f32,
+                    se: 6.0_f32,
                 },
                 "L",
                 10.5_f32,
@@ -614,18 +636,18 @@ impl HyperClickApp {
             (
                 mid_rect,
                 ClickButton::Middle,
-                Rounding::same(6.5_f32),
-                "M",
-                9.5_f32,
+                Rounding::same(6.0_f32),
+                "",
+                9.0_f32,
             ),
             (
                 right_rect,
                 ClickButton::Right,
                 Rounding {
-                    nw: 7.0_f32,
+                    nw: 5.0_f32,
                     ne: 26.0_f32,
-                    sw: 8.0_f32,
-                    se: 8.0_f32,
+                    sw: 6.0_f32,
+                    se: 6.0_f32,
                 },
                 "R",
                 10.5_f32,
@@ -633,24 +655,14 @@ impl HyperClickApp {
             (
                 x2_rect,
                 ClickButton::X2,
-                Rounding {
-                    nw: 3.5_f32,
-                    ne: 2.0_f32,
-                    sw: 3.5_f32,
-                    se: 2.0_f32,
-                },
+                Rounding::same(3.5_f32),
                 "2",
                 8.5_f32,
             ),
             (
                 x1_rect,
                 ClickButton::X1,
-                Rounding {
-                    nw: 3.5_f32,
-                    ne: 2.0_f32,
-                    sw: 3.5_f32,
-                    se: 2.0_f32,
-                },
+                Rounding::same(3.5_f32),
                 "1",
                 8.5_f32,
             ),
@@ -664,31 +676,44 @@ impl HyperClickApp {
             } else if is_hovered {
                 Color32::from_rgb(30, 41, 51)
             } else {
-                Color32::from_rgb(22, 22, 27)
+                Color32::from_rgb(22, 22, 28)
             };
             let stroke = if is_sel {
-                Stroke::new(1.4_f32, Color32::from_rgb(165, 243, 252))
+                Stroke::new(1.2_f32, Color32::from_rgb(165, 243, 252))
             } else if is_hovered {
                 Stroke::new(1.2_f32, CYAN_ACCENT)
             } else {
-                Stroke::new(1.1_f32, Color32::from_rgb(54, 54, 64))
+                Stroke::new(1.0_f32, Color32::from_rgb(46, 46, 56))
             };
 
             painter.rect_filled(r, rounding, fill);
             painter.rect_stroke(r, rounding, stroke);
-            painter.text(
-                r.center(),
-                Align2::CENTER_CENTER,
-                label,
-                FontId::monospace(font_sz),
-                if is_sel {
-                    BG_OBSIDIAN
-                } else if is_hovered {
-                    Color32::WHITE
-                } else {
-                    TEXT_MUTED
-                },
-            );
+            if btn == ClickButton::Middle {
+                let tick_color = if is_sel { BG_OBSIDIAN } else { TEXT_MUTED };
+                for dy in [-6.5_f32, 0.0_f32, 6.5_f32] {
+                    painter.line_segment(
+                        [
+                            Pos2::new(r.center().x - 3.5_f32, r.center().y + dy),
+                            Pos2::new(r.center().x + 3.5_f32, r.center().y + dy),
+                        ],
+                        Stroke::new(1.3_f32, tick_color),
+                    );
+                }
+            } else {
+                painter.text(
+                    r.center(),
+                    Align2::CENTER_CENTER,
+                    label,
+                    FontId::monospace(font_sz),
+                    if is_sel {
+                        BG_OBSIDIAN
+                    } else if is_hovered {
+                        Color32::WHITE
+                    } else {
+                        TEXT_MUTED
+                    },
+                );
+            }
             if response.clicked() {
                 if let Some(pos) = response.interact_pointer_pos() {
                     if r.contains(pos) {
@@ -699,19 +724,14 @@ impl HyperClickApp {
             }
         }
 
-        // Subtle sensor accent dot on palm rest
-        painter.circle_filled(
-            Pos2::new(body.center().x, body.top() + 106.0_f32),
-            2.2_f32,
-            Color32::from_rgb(45, 45, 55),
-        );
-
         changed
     }
 }
 
 impl eframe::App for HyperClickApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        ensure_main_hwnd_captured();
+
         if self.shutdown.load(Ordering::Acquire) {
             self.trigger_clean_exit(ctx);
             return;
@@ -720,17 +740,24 @@ impl eframe::App for HyperClickApp {
         if ctx.input(|i| i.viewport().close_requested()) {
             if self.config.minimize_to_tray {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                self.hidden_in_tray.store(true, Ordering::Release);
-                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                hide_main_window(&self.hidden_in_tray, ctx);
                 return;
             }
             self.trigger_clean_exit(ctx);
             return;
         }
 
-        if self.hidden_in_tray.load(Ordering::Acquire)
-            || ctx.input(|i| i.viewport().minimized.unwrap_or(false))
-        {
+        let active = is_clicker_active();
+        let live_cps = self.telemetry.live_cps.0.load(Ordering::Relaxed);
+        if let Some(tray) = &mut self._tray {
+            tray.sync_status(active, live_cps);
+        }
+
+        if self.hidden_in_tray.load(Ordering::Acquire) {
+            return;
+        }
+        if ctx.input(|i| i.viewport().minimized.unwrap_or(false)) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(500));
             return;
         }
 
@@ -744,77 +771,115 @@ impl eframe::App for HyperClickApp {
                 self.capturing_hotkey = false;
                 changed = true;
             } else if !is_capturing_hotkey() {
-                // Capture cancelled cleanly via Esc
                 self.capturing_hotkey = false;
             }
         }
 
         if self.picking_coord {
             if let Some((px, py)) = poll_picked_coord() {
-                self.config.fixed_x = px;
-                self.config.fixed_y = py;
-                self.config.position_mode = PositionMode::Fixed;
+                if self.config.position_mode == PositionMode::Sequence {
+                    self.config.waypoints.push(ClickWaypoint { x: px, y: py });
+                } else {
+                    self.config.fixed_x = px;
+                    self.config.fixed_y = py;
+                    self.config.position_mode = PositionMode::Fixed;
+                }
                 self.picking_coord = false;
                 changed = true;
             }
         }
 
-        let active = is_clicker_active();
-        let live_cps = self.telemetry.live_cps.0.load(Ordering::Relaxed);
         let total_clicks = self.telemetry.total_clicks.0.load(Ordering::Relaxed);
         let uipi_blocked = self.telemetry.uipi_blocked.0.load(Ordering::Relaxed);
         let is_unlimited = self.config.unlimited_anti_freeze
             || self.config.mode == ClickMode::MaxAntiFreeze;
         let (click_us, wait_us) = self.config.click_wait_us();
 
-        let card_frame = egui::Frame::none()
-            .fill(BG_CARD)
-            .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-            .rounding(10.0_f32)
-            .inner_margin(12.0_f32);
-
-        let hero_strip_frame = egui::Frame::none()
-            .fill(BG_RECESSED)
-            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(32, 32, 39)))
-            .rounding(8.0_f32)
-            .inner_margin(Vec2::new(10.0_f32, 7.0_f32));
+        // Borderless elevated surface bands — zero boxy wireframe clutter
+        let band_frame = egui::Frame::none()
+            .fill(BG_SURFACE)
+            .stroke(Stroke::NONE)
+            .rounding(Rounding::same(10.0_f32))
+            .inner_margin(13.0_f32);
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::none().fill(BG_OBSIDIAN).inner_margin(12.0_f32))
+            .frame(egui::Frame::none().fill(BG_OBSIDIAN).inner_margin(15.0_f32))
             .show(ctx, |ui| {
+                // Top ambient status hairline when running
+                if active {
+                    let bar = ui.allocate_space(Vec2::new(ui.available_width(), 2.0_f32)).1;
+                    ui.painter().rect_filled(bar, Rounding::same(1.0_f32), EMERALD_ACCENT);
+                    ui.add_space(6.0_f32);
+                }
+
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.set_min_width(ui.available_width());
 
-                        // Header Bar
+                        // Header: App Title + Inline Live Stats + Primary CTA
                         ui.horizontal(|ui| {
-                            ui.label(
-                                egui::RichText::new("HyperClick")
-                                    .size(19.0_f32)
-                                    .strong()
-                                    .color(Color32::WHITE),
-                            );
-                            ui.label(
-                                egui::RichText::new(concat!("v", env!("CARGO_PKG_VERSION")))
-                                    .monospace()
-                                    .size(11.0_f32)
-                                    .color(TEXT_MUTED),
-                            );
-                            ui.label(
-                                egui::RichText::new("· Zero Telemetry")
-                                    .size(11.0_f32)
-                                    .color(EMERALD_ACCENT),
-                            );
+                            ui.vertical(|ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        egui::RichText::new("HyperClick")
+                                            .size(20.0_f32)
+                                            .strong()
+                                            .color(Color32::WHITE),
+                                    );
+                                    ui.label(
+                                        egui::RichText::new(concat!("v", env!("CARGO_PKG_VERSION")))
+                                            .size(11.0_f32)
+                                            .color(TEXT_MUTED),
+                                    );
+                                });
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        egui::RichText::new(if active { "Running" } else { "Ready" })
+                                            .size(11.5_f32)
+                                            .strong()
+                                            .color(if active { EMERALD_ACCENT } else { TEXT_MUTED }),
+                                    );
+                                    ui.label(
+                                        egui::RichText::new("·")
+                                            .size(11.5_f32)
+                                            .color(TEXT_MUTED),
+                                    );
+                                    ui.label(
+                                        egui::RichText::new(format!("{live_cps} CPS"))
+                                            .monospace()
+                                            .size(12.0_f32)
+                                            .strong()
+                                            .color(if active { CYAN_ACCENT } else { TEXT_PRIMARY }),
+                                    );
+                                    ui.label(
+                                        egui::RichText::new(format!("· {total_clicks} clicks"))
+                                            .monospace()
+                                            .size(11.5_f32)
+                                            .color(TEXT_MUTED),
+                                    );
+                                    if total_clicks > 0
+                                        && ui
+                                            .add(
+                                                egui::Button::new(
+                                                    egui::RichText::new("Reset")
+                                                        .size(10.5_f32)
+                                                        .color(TEXT_MUTED),
+                                                )
+                                                .frame(false),
+                                            )
+                                            .clicked()
+                                    {
+                                        self.telemetry.reset_clicks();
+                                    }
+                                });
+                            });
+
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 let btn_label = if active {
-                                    if self.config.esc_failsafe {
-                                        "STOP [ESC]"
-                                    } else {
-                                        "STOP"
-                                    }
+                                    format!("STOP ({})", self.config.hotkey_label)
                                 } else {
-                                    "START"
+                                    format!("START ({})", self.config.hotkey_label)
                                 };
                                 let btn_fill = if active { CRIMSON_ACCENT } else { CYAN_ACCENT };
                                 let btn_text = if active { Color32::WHITE } else { BG_OBSIDIAN };
@@ -828,7 +893,8 @@ impl eframe::App for HyperClickApp {
                                         )
                                         .fill(btn_fill)
                                         .stroke(Stroke::NONE)
-                                        .min_size(Vec2::new(88.0_f32, 28.0_f32)),
+                                        .rounding(Rounding::same(8.0_f32))
+                                        .min_size(Vec2::new(124.0_f32, 34.0_f32)),
                                     )
                                     .clicked()
                                 {
@@ -837,88 +903,41 @@ impl eframe::App for HyperClickApp {
                             });
                         });
 
-                        ui.add_space(6.0_f32);
-
-                        // Hero Telemetry Strip
-                        hero_strip_frame.show(ui, |ui| {
-                            ui.set_min_width(ui.available_width());
-                            ui.horizontal(|ui| {
-                                let status_dot_color = if active { EMERALD_ACCENT } else { TEXT_MUTED };
-                                ui.label(
-                                    egui::RichText::new(if active { "ACTIVE" } else { "READY" })
-                                        .monospace()
-                                        .size(11.0_f32)
-                                        .strong()
-                                        .color(status_dot_color),
-                                );
-                                ui.separator();
-                                ui.label(
-                                    egui::RichText::new(format!("{live_cps} CPS"))
-                                        .monospace()
-                                        .size(13.0_f32)
-                                        .strong()
-                                        .color(if active { CYAN_ACCENT } else { Color32::WHITE }),
-                                );
-                                ui.label(
-                                    egui::RichText::new(format!("·  {total_clicks} clicks"))
-                                        .monospace()
-                                        .size(12.0_f32)
-                                        .color(TEXT_MUTED),
-                                );
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if ui
-                                        .add(
-                                            egui::Button::new(
-                                                egui::RichText::new("Reset")
-                                                    .size(11.0_f32)
-                                                    .color(TEXT_MUTED),
-                                            )
-                                            .min_size(Vec2::new(48.0_f32, 20.0_f32)),
-                                        )
-                                        .clicked()
-                                    {
-                                        self.telemetry.reset_clicks();
-                                    }
-                                });
-                            });
-                        });
-
                         if uipi_blocked {
                             ui.add_space(4.0_f32);
                             ui.colored_label(
                                 CRIMSON_ACCENT,
-                                "UIPI blocked: run HyperClick as Administrator to click elevated apps.",
+                                "Blocked by elevated app: run HyperClick as Administrator.",
                             );
                         }
 
-                        ui.add_space(8.0_f32);
+                        ui.add_space(10.0_f32);
 
-                        // 01. Activation & Safety
-                        card_frame.show(ui, |ui| {
+                        // Trigger Band
+                        band_frame.show(ui, |ui| {
                             ui.set_min_width(ui.available_width());
                             ui.horizontal(|ui| {
                                 ui.label(
-                                    egui::RichText::new("01. Activation")
-                                        .size(13.5_f32)
+                                    egui::RichText::new("Trigger")
+                                        .size(13.0_f32)
                                         .strong()
                                         .color(Color32::WHITE),
                                 );
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if !self.config.selected_apps.is_empty() {
-                                        if ui
+                                    if !self.config.selected_apps.is_empty()
+                                        && ui
                                             .add(
                                                 egui::Button::new(
                                                     egui::RichText::new("×").size(11.0_f32),
                                                 )
                                                 .min_size(Vec2::new(22.0_f32, 22.0_f32)),
                                             )
-                                            .on_hover_text("Clear filter (click all apps)")
+                                            .on_hover_text("Click in all apps")
                                             .clicked()
-                                        {
-                                            self.config.selected_apps.clear();
-                                            self.config.window_filter_enabled = false;
-                                            changed = true;
-                                        }
+                                    {
+                                        self.config.selected_apps.clear();
+                                        self.config.window_filter_enabled = false;
+                                        changed = true;
                                     }
                                     let apps_label = if self.config.selected_apps.is_empty() {
                                         "Choose Apps".to_string()
@@ -931,16 +950,15 @@ impl eframe::App for HyperClickApp {
                                     }
                                 });
                             });
-                            ui.add_space(4.0_f32);
 
                             ui.horizontal(|ui| {
-                                let select_label = if self.capturing_hotkey {
-                                    "Press any key/mouse (Esc cancels)...".to_string()
+                                let hotkey_lbl = if self.capturing_hotkey {
+                                    "Press key or button...".to_string()
                                 } else {
                                     format!("Hotkey: {}", self.config.hotkey_label)
                                 };
                                 let hotkey_btn = egui::Button::new(
-                                    egui::RichText::new(select_label)
+                                    egui::RichText::new(hotkey_lbl)
                                         .monospace()
                                         .size(12.0_f32)
                                         .color(if self.capturing_hotkey {
@@ -952,256 +970,80 @@ impl eframe::App for HyperClickApp {
                                 .fill(if self.capturing_hotkey {
                                     CYAN_DEEP_FILL
                                 } else {
-                                    BG_RECESSED
+                                    BG_OBSIDIAN
                                 })
-                                .stroke(Stroke::new(
-                                    1.0_f32,
-                                    if self.capturing_hotkey {
-                                        CYAN_ACCENT
-                                    } else {
-                                        Color32::from_rgb(56, 56, 66)
-                                    },
-                                ))
-                                .min_size(Vec2::new(165.0_f32, 26.0_f32));
+                                .stroke(if self.capturing_hotkey {
+                                    Stroke::new(1.0_f32, CYAN_ACCENT)
+                                } else {
+                                    Stroke::NONE
+                                })
+                                .rounding(Rounding::same(7.0_f32))
+                                .min_size(Vec2::new(172.0_f32, 28.0_f32));
 
                                 if ui.add(hotkey_btn).clicked() {
                                     self.capturing_hotkey = true;
                                     begin_hotkey_capture();
                                 }
 
-                                ui.add_space(4.0_f32);
-                                if segmented_chip(
-                                    ui,
-                                    "Hold",
-                                    self.config.trigger_mode == TriggerMode::Hold,
-                                )
-                                .clicked()
-                                {
-                                    self.config.trigger_mode = TriggerMode::Hold;
-                                    changed = true;
-                                }
-                                if segmented_chip(
-                                    ui,
-                                    "Toggle",
-                                    self.config.trigger_mode == TriggerMode::Toggle,
-                                )
-                                .clicked()
-                                {
-                                    self.config.trigger_mode = TriggerMode::Toggle;
-                                    changed = true;
-                                }
-                            });
-
-                            ui.add_space(4.0_f32);
-                            ui.horizontal_wrapped(|ui| {
-                                changed |= ui
-                                    .checkbox(&mut self.config.esc_failsafe, "Esc Fail-Safe")
-                                    .changed();
-                                changed |= ui
-                                    .checkbox(
-                                        &mut self.config.corner_failsafe,
-                                        "Corner (0,0) Fail-Safe",
-                                    )
-                                    .changed();
-                                changed |= ui
-                                    .checkbox(&mut self.config.sound_feedback, "Sound Cue")
-                                    .changed();
-                            });
-                        });
-
-                        ui.add_space(8.0_f32);
-
-                        // 02. Target Button & Action
-                        card_frame.show(ui, |ui| {
-                            ui.set_min_width(ui.available_width());
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    egui::RichText::new("02. Clicks")
-                                        .size(13.5_f32)
-                                        .strong()
-                                        .color(Color32::WHITE),
-                                );
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if segmented_chip(
-                                        ui,
-                                        "Mode",
-                                        self.show_advanced_position,
-                                    )
-                                    .clicked()
-                                    {
-                                        self.show_advanced_position = !self.show_advanced_position;
-                                    }
-                                    if segmented_chip(
+                                seg_track(ui, |ui| {
+                                    if seg_button(
                                         ui,
                                         "Hold",
-                                        self.config.click_type == ClickType::Hold,
+                                        self.config.trigger_mode == TriggerMode::Hold,
+                                        52.0_f32,
                                     )
                                     .clicked()
                                     {
-                                        self.config.click_type = ClickType::Hold;
+                                        self.config.trigger_mode = TriggerMode::Hold;
                                         changed = true;
                                     }
-                                    if segmented_chip(
+                                    if seg_button(
                                         ui,
-                                        "Double",
-                                        self.config.click_type == ClickType::Double,
+                                        "Toggle",
+                                        self.config.trigger_mode == TriggerMode::Toggle,
+                                        58.0_f32,
                                     )
                                     .clicked()
                                     {
-                                        self.config.click_type = ClickType::Double;
-                                        changed = true;
-                                    }
-                                    if segmented_chip(
-                                        ui,
-                                        "Single",
-                                        self.config.click_type == ClickType::Single,
-                                    )
-                                    .clicked()
-                                    {
-                                        self.config.click_type = ClickType::Single;
+                                        self.config.trigger_mode = TriggerMode::Toggle;
                                         changed = true;
                                     }
                                 });
                             });
-                            ui.add_space(4.0_f32);
 
-                            ui.horizontal(|ui| {
-                                changed |= Self::draw_interactive_mouse(ui, &mut self.config.button);
-                                ui.add_space(8.0_f32);
-                                ui.vertical(|ui| {
-                                    ui.label(
-                                        egui::RichText::new("Mouse Button")
-                                            .size(11.0_f32)
-                                            .color(TEXT_MUTED),
-                                    );
-                                    ui.horizontal(|ui| {
-                                        for (btn, lbl) in [
-                                            (ClickButton::Left, "Left"),
-                                            (ClickButton::Middle, "Middle"),
-                                            (ClickButton::Right, "Right"),
-                                        ] {
-                                            if segmented_chip(ui, lbl, self.config.button == btn)
-                                                .clicked()
-                                            {
-                                                self.config.button = btn;
-                                                changed = true;
-                                            }
-                                        }
-                                    });
-                                    ui.horizontal(|ui| {
-                                        for (btn, lbl) in [
-                                            (ClickButton::X1, "Side X1"),
-                                            (ClickButton::X2, "Side X2"),
-                                        ] {
-                                            if segmented_chip(ui, lbl, self.config.button == btn)
-                                                .clicked()
-                                            {
-                                                self.config.button = btn;
-                                                changed = true;
-                                            }
-                                        }
-                                    });
-
-                                    ui.add_space(4.0_f32);
-                                    ui.label(
-                                        egui::RichText::new("Click Position")
-                                            .size(11.0_f32)
-                                            .color(TEXT_MUTED),
-                                    );
-                                    ui.horizontal(|ui| {
-                                        if segmented_chip(
-                                            ui,
-                                            "Cursor",
-                                            self.config.position_mode == PositionMode::Cursor,
-                                        )
-                                        .clicked()
-                                        {
-                                            self.config.position_mode = PositionMode::Cursor;
-                                            changed = true;
-                                        }
-                                        if segmented_chip(
-                                            ui,
-                                            "Fixed",
-                                            self.config.position_mode == PositionMode::Fixed,
-                                        )
-                                        .clicked()
-                                        {
-                                            self.config.position_mode = PositionMode::Fixed;
-                                            self.show_advanced_position = true;
-                                            changed = true;
-                                        }
-                                        let pick_lbl =
-                                            if self.picking_coord { "Click..." } else { "Pick X/Y" };
-                                        if ui.button(pick_lbl).clicked() {
-                                            self.picking_coord = true;
-                                            self.show_advanced_position = true;
-                                            begin_coord_pick();
-                                        }
-                                    });
-
-                                    if self.show_advanced_position {
-                                        ui.add_space(2.0_f32);
-                                        if self.config.position_mode == PositionMode::Fixed {
-                                            ui.horizontal(|ui| {
-                                                ui.label("X:");
-                                                changed |= ui
-                                                    .add(egui::DragValue::new(&mut self.config.fixed_x))
-                                                    .changed();
-                                                ui.label("Y:");
-                                                changed |= ui
-                                                    .add(egui::DragValue::new(&mut self.config.fixed_y))
-                                                    .changed();
-                                            });
-                                        }
-                                        let mut bg_mode = self.config.mode == ClickMode::BackgroundHwnd;
-                                        if ui
-                                            .checkbox(&mut bg_mode, "PostMessageW (Background)")
-                                            .changed()
-                                        {
-                                            self.config.mode = if bg_mode {
-                                                ClickMode::BackgroundHwnd
-                                            } else if self.config.unlimited_anti_freeze {
-                                                ClickMode::MaxAntiFreeze
-                                            } else {
-                                                ClickMode::TargetCps
-                                            };
-                                            changed = true;
-                                        }
-                                        if bg_mode {
-                                            changed |= ui
-                                                .add(
-                                                    egui::TextEdit::singleline(
-                                                        &mut self.config.target_hwnd_title,
-                                                    )
-                                                    .hint_text("Window title (e.g. Notepad)"),
-                                                )
-                                                .changed();
-                                        }
-                                    }
-                                });
+                            ui.horizontal_wrapped(|ui| {
+                                changed |= ui
+                                    .checkbox(&mut self.config.esc_failsafe, "Esc stops")
+                                    .changed();
+                                changed |= ui
+                                    .checkbox(&mut self.config.corner_failsafe, "Corner stop (0,0)")
+                                    .changed();
+                                changed |= ui
+                                    .checkbox(&mut self.config.sound_feedback, "Sound")
+                                    .changed();
                             });
                         });
 
-                        ui.add_space(8.0_f32);
+                        ui.add_space(10.0_f32);
 
-                        // 03. Click Rate & Timing
-                        card_frame.show(ui, |ui| {
+                        // Click Speed Band
+                        band_frame.show(ui, |ui| {
                             ui.set_min_width(ui.available_width());
                             ui.horizontal(|ui| {
                                 ui.label(
-                                    egui::RichText::new("03. Click Rate")
-                                        .size(13.5_f32)
+                                    egui::RichText::new("Click Speed")
+                                        .size(13.0_f32)
                                         .strong()
                                         .color(Color32::WHITE),
                                 );
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    let rate_badge = if is_unlimited {
-                                        format!("UNLIMITED · {}x BATCH", self.config.batch_size.clamp(1, 32))
+                                    let badge = if is_unlimited {
+                                        format!("MAX SPEED · {}x", self.config.batch_size.clamp(1, 128))
                                     } else {
                                         format!("{} CPS", self.config.target_cps)
                                     };
                                     ui.label(
-                                        egui::RichText::new(rate_badge)
+                                        egui::RichText::new(badge)
                                             .monospace()
                                             .size(12.0_f32)
                                             .strong()
@@ -1209,14 +1051,21 @@ impl eframe::App for HyperClickApp {
                                     );
                                 });
                             });
-                            ui.add_space(4.0_f32);
 
                             ui.horizontal_wrapped(|ui| {
-                                ui.label(
-                                    egui::RichText::new("Target:")
-                                        .size(12.0_f32)
-                                        .color(TEXT_MUTED),
-                                );
+                                if chip_button(ui, "Unlimited", is_unlimited, 76.0_f32).clicked() {
+                                    let next = !is_unlimited;
+                                    self.config.unlimited_anti_freeze = next;
+                                    if self.config.mode != ClickMode::BackgroundHwnd {
+                                        self.config.mode = if next {
+                                            ClickMode::MaxAntiFreeze
+                                        } else {
+                                            ClickMode::TargetCps
+                                        };
+                                    }
+                                    changed = true;
+                                }
+
                                 if ui
                                     .add_enabled(
                                         !is_unlimited,
@@ -1233,199 +1082,443 @@ impl eframe::App for HyperClickApp {
                                     changed = true;
                                 }
 
-                                for preset in [10u32, 20, 100, 500, 1000, 3000] {
-                                    let is_selected =
-                                        !is_unlimited && self.config.target_cps == preset;
-                                    if segmented_chip(ui, &format!("{preset}"), is_selected)
-                                        .clicked()
-                                    {
-                                        self.config.target_cps = preset;
-                                        self.config.unlimited_anti_freeze = false;
-                                        if self.config.mode == ClickMode::MaxAntiFreeze {
-                                            self.config.mode = ClickMode::TargetCps;
+                                seg_track(ui, |ui| {
+                                    for preset in [10u32, 100, 1000, 3000] {
+                                        let is_selected =
+                                            !is_unlimited && self.config.target_cps == preset;
+                                        if seg_button(ui, &format!("{preset}"), is_selected, 40.0_f32)
+                                            .clicked()
+                                        {
+                                            self.config.target_cps = preset;
+                                            self.config.unlimited_anti_freeze = false;
+                                            if self.config.mode == ClickMode::MaxAntiFreeze {
+                                                self.config.mode = ClickMode::TargetCps;
+                                            }
+                                            changed = true;
                                         }
-                                        changed = true;
                                     }
-                                }
-                            });
-
-                            ui.add_space(2.0_f32);
-                            ui.horizontal_wrapped(|ui| {
-                                if ui
-                                    .checkbox(
-                                        &mut self.config.unlimited_anti_freeze,
-                                        "Unlimited (Anti-Freeze)",
-                                    )
-                                    .changed()
-                                {
-                                    if self.config.mode != ClickMode::BackgroundHwnd {
-                                        self.config.mode = if self.config.unlimited_anti_freeze {
-                                            ClickMode::MaxAntiFreeze
-                                        } else {
-                                            ClickMode::TargetCps
-                                        };
-                                    }
-                                    changed = true;
-                                }
-                                changed |= ui
-                                    .add_enabled(
-                                        !is_unlimited,
-                                        egui::Checkbox::new(
-                                            &mut self.config.gaussian_jitter_enabled,
-                                            "Random (Gaussian Jitter)",
-                                        ),
-                                    )
-                                    .changed();
+                                });
                             });
 
                             if is_unlimited {
-                                let mut batch_u32 = self.config.batch_size.clamp(1, 32) as u32;
+                                let mut batch_u32 = self.config.batch_size.clamp(1, 128) as u32;
                                 if ui
                                     .add(
-                                        egui::Slider::new(&mut batch_u32, 1..=32)
-                                            .text("SendInput Batch Pairs"),
+                                        egui::Slider::new(&mut batch_u32, 1..=128)
+                                            .text("Batch size"),
                                     )
                                     .changed()
                                 {
                                     self.config.batch_size = batch_u32 as usize;
                                     changed = true;
                                 }
-                            } else {
-                                changed |= ui
-                                    .add(
-                                        egui::Slider::new(&mut self.config.duty_cycle_pct, 0..=100)
-                                            .text("Click Duty Cycle %"),
-                                    )
-                                    .changed();
-                            }
-
-                            let breakdown_txt = if is_unlimited {
-                                "Click / Wait: Atomic [DOWN+UP] (0 µs hold, tight batch loop)"
-                                    .to_string()
-                            } else if self.config.duty_cycle_pct == 0 {
-                                format!(
-                                    "Click / Wait: Atomic 0 µs / {} (single SendInput)",
-                                    format_duration_us(wait_us)
-                                )
-                            } else {
-                                format!(
-                                    "Click / Wait: {} / {}",
-                                    format_duration_us(click_us),
-                                    format_duration_us(wait_us)
-                                )
-                            };
-                            ui.label(
-                                egui::RichText::new(breakdown_txt)
-                                    .monospace()
-                                    .size(11.5_f32)
-                                    .color(CYAN_ACCENT),
-                            );
-
-                            if !is_unlimited && self.config.target_cps > 500 {
                                 ui.label(
-                                    egui::RichText::new(
-                                        "Caution (>500 CPS): very fast event queues may overwhelm older apps or games.",
-                                    )
-                                    .size(11.0_f32)
-                                    .color(AMBER_ACCENT),
+                                    egui::RichText::new("Dedicated spin-lock thread · 0 ms delay")
+                                        .size(11.0_f32)
+                                        .color(CYAN_ACCENT),
                                 );
+                            } else {
+                                if ui
+                                    .add(
+                                        egui::Slider::new(&mut self.config.target_cps, 1..=2500)
+                                            .logarithmic(true)
+                                            .show_value(false),
+                                    )
+                                    .changed()
+                                {
+                                    self.config.unlimited_anti_freeze = false;
+                                    if self.config.mode == ClickMode::MaxAntiFreeze {
+                                        self.config.mode = ClickMode::TargetCps;
+                                    }
+                                    changed = true;
+                                }
+
+                                ui.horizontal_wrapped(|ui| {
+                                    changed |= ui
+                                        .add(
+                                            egui::Slider::new(&mut self.config.duty_cycle_pct, 0..=100)
+                                                .text("Button hold %"),
+                                        )
+                                        .changed();
+                                    changed |= ui
+                                        .checkbox(
+                                            &mut self.config.gaussian_jitter_enabled,
+                                            "Human-like",
+                                        )
+                                        .changed();
+                                });
+
+                                if self.config.gaussian_jitter_enabled {
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.label(
+                                            egui::RichText::new("Jitter:")
+                                                .size(11.0_f32)
+                                                .color(TEXT_MUTED),
+                                        );
+                                        changed |= ui
+                                            .add(
+                                                egui::DragValue::new(
+                                                    &mut self.config.humanize_spread_pct,
+                                                )
+                                                .range(0..=75)
+                                                .suffix("%"),
+                                            )
+                                            .changed();
+                                        ui.label(
+                                            egui::RichText::new("Drift:")
+                                                .size(11.0_f32)
+                                                .color(TEXT_MUTED),
+                                        );
+                                        changed |= ui
+                                            .add(
+                                                egui::DragValue::new(
+                                                    &mut self.config.spatial_jitter_px,
+                                                )
+                                                .range(0..=6)
+                                                .suffix(" px"),
+                                            )
+                                            .changed();
+                                        changed |= ui
+                                            .checkbox(
+                                                &mut self.config.fatigue_pause_enabled,
+                                                "Short pauses",
+                                            )
+                                            .changed();
+                                    });
+                                }
+
+                                let timing_line = if self.config.duty_cycle_pct == 0 {
+                                    format!("Tap: instant · Wait: {}", format_duration_us(wait_us))
+                                } else {
+                                    format!(
+                                        "Hold: {} · Wait: {}",
+                                        format_duration_us(click_us),
+                                        format_duration_us(wait_us)
+                                    )
+                                };
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        egui::RichText::new(timing_line)
+                                            .size(11.0_f32)
+                                            .color(TEXT_MUTED),
+                                    );
+                                    if self.config.target_cps > 500 {
+                                        ui.label(
+                                            egui::RichText::new("· Above 500 CPS may lag older games")
+                                                .size(11.0_f32)
+                                                .color(AMBER_ACCENT),
+                                        );
+                                    }
+                                });
                             }
                         });
 
-                        ui.add_space(8.0_f32);
+                        ui.add_space(10.0_f32);
 
-                        // 04. Limits & System
-                        card_frame.show(ui, |ui| {
+                        // Mouse & Spot Band
+                        band_frame.show(ui, |ui| {
                             ui.set_min_width(ui.available_width());
                             ui.horizontal(|ui| {
                                 ui.label(
-                                    egui::RichText::new("04. Limits & Tray")
-                                        .size(13.5_f32)
+                                    egui::RichText::new("Mouse & Spot")
+                                        .size(13.0_f32)
                                         .strong()
                                         .color(Color32::WHITE),
                                 );
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    seg_track(ui, |ui| {
+                                        if seg_button(
+                                            ui,
+                                            "Single",
+                                            self.config.click_type == ClickType::Single,
+                                            48.0_f32,
+                                        )
+                                        .clicked()
+                                        {
+                                            self.config.click_type = ClickType::Single;
+                                            changed = true;
+                                        }
+                                        if seg_button(
+                                            ui,
+                                            "Double",
+                                            self.config.click_type == ClickType::Double,
+                                            52.0_f32,
+                                        )
+                                        .clicked()
+                                        {
+                                            self.config.click_type = ClickType::Double;
+                                            changed = true;
+                                        }
+                                        if seg_button(
+                                            ui,
+                                            "Hold Down",
+                                            self.config.click_type == ClickType::Hold,
+                                            68.0_f32,
+                                        )
+                                        .clicked()
+                                        {
+                                            self.config.click_type = ClickType::Hold;
+                                            changed = true;
+                                        }
+                                    });
+                                });
+                            });
+
+                            ui.add_space(2.0_f32);
+
+                            ui.horizontal(|ui| {
+                                changed |= Self::draw_interactive_mouse(ui, &mut self.config.button);
+                                ui.add_space(10.0_f32);
+                                ui.vertical(|ui| {
+                                    let btn_name = match self.config.button {
+                                        ClickButton::Left => "Left Button",
+                                        ClickButton::Middle => "Middle Button",
+                                        ClickButton::Right => "Right Button",
+                                        ClickButton::X1 => "Side X1",
+                                        ClickButton::X2 => "Side X2",
+                                    };
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            egui::RichText::new("Button:")
+                                                .size(11.0_f32)
+                                                .color(TEXT_MUTED),
+                                        );
+                                        ui.label(
+                                            egui::RichText::new(btn_name)
+                                                .size(11.5_f32)
+                                                .strong()
+                                                .color(CYAN_ACCENT),
+                                        );
+                                    });
+
+                                    ui.add_space(3.0_f32);
+                                    ui.label(
+                                        egui::RichText::new("Where to click")
+                                            .size(11.0_f32)
+                                            .color(TEXT_MUTED),
+                                    );
+                                    ui.horizontal_wrapped(|ui| {
+                                        seg_track(ui, |ui| {
+                                            if seg_button(
+                                                ui,
+                                                "Cursor",
+                                                self.config.position_mode == PositionMode::Cursor,
+                                                50.0_f32,
+                                            )
+                                            .clicked()
+                                            {
+                                                self.config.position_mode = PositionMode::Cursor;
+                                                changed = true;
+                                            }
+                                            if seg_button(
+                                                ui,
+                                                "Fixed",
+                                                self.config.position_mode == PositionMode::Fixed,
+                                                46.0_f32,
+                                            )
+                                            .clicked()
+                                            {
+                                                self.config.position_mode = PositionMode::Fixed;
+                                                changed = true;
+                                            }
+                                            if seg_button(
+                                                ui,
+                                                "Multi",
+                                                self.config.position_mode == PositionMode::Sequence,
+                                                46.0_f32,
+                                            )
+                                            .clicked()
+                                            {
+                                                self.config.position_mode = PositionMode::Sequence;
+                                                changed = true;
+                                            }
+                                        });
+
+                                        if self.config.position_mode != PositionMode::Cursor {
+                                            let pick_lbl = if self.picking_coord {
+                                                "Click screen..."
+                                            } else if self.config.position_mode
+                                                == PositionMode::Sequence
+                                            {
+                                                "+ Pick Spot"
+                                            } else {
+                                                "Pick Spot"
+                                            };
+                                            if ui.button(pick_lbl).clicked() {
+                                                self.picking_coord = true;
+                                                begin_coord_pick();
+                                            }
+                                        }
+                                    });
+
+                                    if self.config.position_mode == PositionMode::Fixed {
+                                        ui.horizontal(|ui| {
+                                            ui.label("X:");
+                                            changed |= ui
+                                                .add(egui::DragValue::new(&mut self.config.fixed_x))
+                                                .changed();
+                                            ui.label("Y:");
+                                            changed |= ui
+                                                .add(egui::DragValue::new(&mut self.config.fixed_y))
+                                                .changed();
+                                        });
+                                    } else if self.config.position_mode == PositionMode::Sequence {
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                egui::RichText::new(format!(
+                                                    "{} spots",
+                                                    self.config.waypoints.len()
+                                                ))
+                                                .size(11.0_f32)
+                                                .color(CYAN_ACCENT),
+                                            );
+                                            if !self.config.waypoints.is_empty()
+                                                && ui.button("Clear").clicked()
+                                            {
+                                                self.config.waypoints.clear();
+                                                changed = true;
+                                            }
+                                        });
+                                        if !self.config.waypoints.is_empty() {
+                                            let mut remove_idx: Option<usize> = None;
+                                            egui::ScrollArea::vertical()
+                                                .max_height(60.0_f32)
+                                                .show(ui, |ui| {
+                                                    for (idx, wp) in
+                                                        self.config.waypoints.iter().enumerate()
+                                                    {
+                                                        ui.horizontal(|ui| {
+                                                            ui.label(
+                                                                egui::RichText::new(format!(
+                                                                    "#{} ({}, {})",
+                                                                    idx + 1,
+                                                                    wp.x,
+                                                                    wp.y
+                                                                ))
+                                                                .monospace()
+                                                                .size(11.0_f32),
+                                                            );
+                                                            if ui.small_button("×").clicked() {
+                                                                remove_idx = Some(idx);
+                                                            }
+                                                        });
+                                                    }
+                                                });
+                                            if let Some(idx) = remove_idx {
+                                                self.config.waypoints.remove(idx);
+                                                changed = true;
+                                            }
+                                        }
+                                    }
+
+                                    let mut bg_mode = self.config.mode == ClickMode::BackgroundHwnd;
                                     if ui
-                                        .checkbox(&mut self.config.always_on_top, "Always on Top")
+                                        .checkbox(&mut bg_mode, "Click in background window")
                                         .changed()
                                     {
-                                        let level = if self.config.always_on_top {
-                                            egui::WindowLevel::AlwaysOnTop
+                                        self.config.mode = if bg_mode {
+                                            ClickMode::BackgroundHwnd
+                                        } else if self.config.unlimited_anti_freeze {
+                                            ClickMode::MaxAntiFreeze
                                         } else {
-                                            egui::WindowLevel::Normal
+                                            ClickMode::TargetCps
                                         };
-                                        ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(level));
                                         changed = true;
                                     }
+                                    if bg_mode {
+                                        changed |= ui
+                                            .add(
+                                                egui::TextEdit::singleline(
+                                                    &mut self.config.target_hwnd_title,
+                                                )
+                                                .hint_text("Window title (e.g. Notepad)"),
+                                            )
+                                            .changed();
+                                    }
                                 });
                             });
+                        });
 
-                            ui.horizontal_wrapped(|ui| {
-                                changed |= ui
-                                    .checkbox(&mut self.config.click_limit_enabled, "Enable Click Limit")
-                                    .changed();
-                                changed |= ui
-                                    .add_enabled(
-                                        self.config.click_limit_enabled,
-                                        egui::DragValue::new(&mut self.config.click_limit_count)
-                                            .range(1..=10_000_000),
-                                    )
-                                    .changed();
-                            });
+                        ui.add_space(10.0_f32);
+                        section_divider(ui);
+                        ui.add_space(8.0_f32);
 
-                            ui.horizontal_wrapped(|ui| {
+                        // Flat Bottom Limits & App Actions
+                        ui.horizontal(|ui| {
+                            changed |= ui
+                                .checkbox(&mut self.config.click_limit_enabled, "Stop after")
+                                .changed();
+                            changed |= ui
+                                .add_enabled(
+                                    self.config.click_limit_enabled,
+                                    egui::DragValue::new(&mut self.config.click_limit_count)
+                                        .range(1..=10_000_000)
+                                        .suffix(" clicks"),
+                                )
+                                .changed();
+
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 if ui
-                                    .checkbox(
-                                        &mut self.config.run_on_startup,
-                                        "Autostart with Windows",
-                                    )
+                                    .checkbox(&mut self.config.always_on_top, "Keep on top")
                                     .changed()
                                 {
-                                    set_run_on_startup(self.config.run_on_startup);
+                                    let level = if self.config.always_on_top {
+                                        egui::WindowLevel::AlwaysOnTop
+                                    } else {
+                                        egui::WindowLevel::Normal
+                                    };
+                                    ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(level));
                                     changed = true;
                                 }
-                                changed |= ui
-                                    .checkbox(&mut self.config.minimize_to_tray, "Close X -> Tray")
-                                    .changed();
                             });
+                        });
 
-                            ui.add_space(4.0_f32);
-                            ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            if ui
+                                .checkbox(&mut self.config.run_on_startup, "Start with Windows")
+                                .changed()
+                            {
+                                set_run_on_startup(self.config.run_on_startup);
+                                changed = true;
+                            }
+                            changed |= ui
+                                .checkbox(
+                                    &mut self.config.minimize_to_tray,
+                                    "Close (X) hides to tray",
+                                )
+                                .changed();
+                        });
+
+                        ui.add_space(4.0_f32);
+                        ui.horizontal(|ui| {
+                            if ui.button("Updates").clicked() {
+                                self.show_updates = true;
+                            }
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 if ui
-                                    .button(concat!("Updates (v", env!("CARGO_PKG_VERSION"), ")"))
+                                    .add(
+                                        egui::Button::new(
+                                            egui::RichText::new("Exit")
+                                                .strong()
+                                                .color(Color32::from_rgb(251, 113, 133)),
+                                        )
+                                        .fill(Color32::from_rgb(32, 14, 20))
+                                        .stroke(Stroke::NONE)
+                                        .min_size(Vec2::new(54.0_f32, 24.0_f32)),
+                                    )
                                     .clicked()
                                 {
-                                    self.show_updates = true;
+                                    self.trigger_clean_exit(ctx);
                                 }
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if ui
-                                        .add(
-                                            egui::Button::new(
-                                                egui::RichText::new("Exit")
-                                                    .strong()
-                                                    .color(Color32::from_rgb(251, 113, 133)),
-                                            )
-                                            .stroke(Stroke::new(
-                                                1.0_f32,
-                                                Color32::from_rgb(136, 19, 55),
-                                            ))
-                                            .min_size(Vec2::new(56.0_f32, 24.0_f32)),
-                                        )
-                                        .clicked()
-                                    {
-                                        self.trigger_clean_exit(ctx);
-                                    }
-                                    if ui
-                                        .add(
-                                            egui::Button::new("Minimize to Tray")
-                                                .min_size(Vec2::new(108.0_f32, 24.0_f32)),
-                                        )
-                                        .clicked()
-                                    {
-                                        self.hidden_in_tray.store(true, Ordering::Release);
-                                        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
-                                    }
-                                });
+                                if ui
+                                    .add(
+                                        egui::Button::new("Hide to Tray")
+                                            .min_size(Vec2::new(96.0_f32, 24.0_f32)),
+                                    )
+                                    .clicked()
+                                {
+                                    hide_main_window(&self.hidden_in_tray, ctx);
+                                }
                             });
                         });
                     });
@@ -1436,10 +1529,15 @@ impl eframe::App for HyperClickApp {
                 .open(&mut self.show_choose_apps)
                 .default_width(360.0_f32)
                 .show(ctx, |ui| {
+                    ui.label(
+                        egui::RichText::new("Only click while one of these windows is focused:")
+                            .size(11.5_f32)
+                            .color(TEXT_MUTED),
+                    );
                     ui.horizontal(|ui| {
                         ui.add(
                             egui::TextEdit::singleline(&mut self.app_search_query)
-                                .hint_text("Filter running apps...")
+                                .hint_text("Search open windows...")
                                 .desired_width(180.0_f32),
                         );
                         if ui.button("Refresh").clicked() {
@@ -1487,17 +1585,14 @@ impl eframe::App for HyperClickApp {
                         egui::RichText::new(concat!(
                             "v",
                             env!("CARGO_PKG_VERSION"),
-                            " · Zero background network calls (on-demand only)"
+                            " · Checks only when you click a button"
                         ))
                         .small()
                         .color(TEXT_MUTED),
                     );
                     ui.add_space(4.0_f32);
 
-                    ui.label(
-                        egui::RichText::new("1. GitHub Releases (self_update, no Rust needed)")
-                            .strong(),
-                    );
+                    ui.label(egui::RichText::new("GitHub Releases").strong());
                     ui.horizontal(|ui| {
                         ui.label("Repo:");
                         changed |= ui
@@ -1512,7 +1607,7 @@ impl eframe::App for HyperClickApp {
                         ui.add(
                             egui::TextEdit::singleline(&mut self.github_token)
                                 .password(true)
-                                .hint_text("Optional PAT for private repo (not saved)"),
+                                .hint_text("Optional token for private repo"),
                         );
                     });
                     let pending_tag = self
@@ -1558,10 +1653,7 @@ impl eframe::App for HyperClickApp {
                     });
 
                     ui.separator();
-                    ui.label(
-                        egui::RichText::new("2. Git Repo (git pull + cargo build --release)")
-                            .strong(),
-                    );
+                    ui.label(egui::RichText::new("Local Git Pull & Rebuild").strong());
                     changed |= ui
                         .add(
                             egui::TextEdit::singleline(&mut self.config.source_dir)
@@ -1607,7 +1699,7 @@ impl eframe::App for HyperClickApp {
                     });
 
                     ui.separator();
-                    ui.label("3. Swap From Local .exe Path:");
+                    ui.label(egui::RichText::new("Swap Local .exe").strong());
                     ui.horizontal(|ui| {
                         ui.text_edit_singleline(&mut self.local_exe_path);
                         if ui.button("Swap & Relaunch").clicked() {
@@ -1630,6 +1722,9 @@ impl eframe::App for HyperClickApp {
 
         if changed {
             self.atomic_cfg.publish(&self.config);
+            if self.config.unlimited_anti_freeze || self.config.mode == ClickMode::MaxAntiFreeze {
+                wake_unlimited_worker();
+            }
             update_hook_binding(
                 self.config.hotkey_vk,
                 self.config.hotkey_is_mouse,
@@ -1648,7 +1743,6 @@ impl eframe::App for HyperClickApp {
             {
                 ctx.request_repaint_after(std::time::Duration::from_millis(50));
             } else {
-                // Near-0% idle CPU/GPU when waiting for hotkey
                 ctx.request_repaint_after(std::time::Duration::from_millis(400));
             }
         }
@@ -1657,6 +1751,7 @@ impl eframe::App for HyperClickApp {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         set_clicker_active(false);
         self.shutdown.store(true, Ordering::Release);
+        wake_unlimited_worker();
         shutdown_hooks();
         self._tray = None;
     }

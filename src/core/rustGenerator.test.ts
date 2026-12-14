@@ -86,6 +86,8 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
   assert.ok(timerRs.includes('QueryPerformanceFrequency'));
   assert.ok(timerRs.includes('timeBeginPeriod(1)'));
   assert.ok(timerRs.includes('CREATE_WAITABLE_TIMER_HIGH_RESOLUTION'));
+  assert.ok(timerRs.includes('optimize_unlimited_thread'));
+  assert.ok(timerRs.includes('AVRT_PRIORITY_CRITICAL'));
 
   const toml = files.find((f) => f.path === 'hyperclick.toml')!.content;
   assert.ok(toml.includes('esc_failsafe = false'));
@@ -124,12 +126,22 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
   assert.ok(engineRs.includes('Arc<AtomicEngineConfig>'));
   assert.ok(engineRs.includes('CacheAlignedU64'));
   assert.ok(engineRs.includes('reset_clicks'));
-  assert.ok(engineRs.includes('batch.clamp(1, 32)'));
+  assert.ok(engineRs.includes('.clamp(1, 128)'));
   assert.ok(!engineRs.includes('is_foreground_responsive'));
   assert.ok(engineRs.includes('corner_failsafe.load(Ordering::Relaxed)'));
   assert.ok(engineRs.includes('ClickType::Hold'));
   assert.ok(engineRs.includes('play_toggle_cue'));
   assert.ok(engineRs.includes('uipi_blocked'));
+  assert.ok(engineRs.includes('PreparedBatch'));
+  assert.ok(engineRs.includes('send_raw_slice'));
+  assert.ok(engineRs.includes('sample_lognormal_us'));
+  assert.ok(engineRs.includes('sample_spatial_offset'));
+  assert.ok(engineRs.includes('PositionMode::Sequence'));
+  assert.ok(engineRs.includes('pub struct SpinLock'));
+  assert.ok(engineRs.includes('spawn_unlimited_worker'));
+  assert.ok(engineRs.includes('hyperclick-unlimited-spin'));
+  assert.ok(engineRs.includes('wake_unlimited_worker'));
+  assert.ok(engineRs.includes('optimize_unlimited_thread'));
   assert.ok(!engineRs.includes('Mutex<HyperClickConfig>'));
 
   const hooksRs = files.find((f) => f.path === 'src/hooks.rs')!.content;
@@ -139,6 +151,7 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
   assert.ok(hooksRs.includes('GetAsyncKeyState'));
   assert.ok(hooksRs.includes('hyperclick-async-poll'));
   assert.ok(hooksRs.includes('need_mouse_hook'));
+  assert.ok(hooksRs.includes('same_mouse_trigger'));
   assert.ok(hooksRs.includes('WM_APP_SYNC_HOOKS'));
   assert.ok(hooksRs.includes('pub fn shutdown_hooks'));
   assert.ok(hooksRs.includes('WM_QUIT'));
@@ -148,9 +161,15 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
 
   const trayRs = files.find((f) => f.path === 'src/tray.rs')!.content;
   assert.ok(trayRs.includes('shutdown_hooks()'));
-  assert.ok(trayRs.includes('ViewportCommand::Visible(true)'));
+  assert.ok(trayRs.includes('restore_main_window'));
+  assert.ok(trayRs.includes('hide_main_window'));
+  assert.ok(trayRs.includes('SW_HIDE'));
+  assert.ok(trayRs.includes('SW_RESTORE'));
+  assert.ok(trayRs.includes('SetForegroundWindow'));
   assert.ok(trayRs.includes('ViewportCommand::Close'));
   assert.ok(trayRs.includes('std::process::exit(0)'));
+  assert.ok(trayRs.includes('sync_status'));
+  assert.ok(trayRs.includes('set_icon'));
 
   const mainRs = files.find((f) => f.path === 'src/main.rs')!.content;
   assert.ok(mainRs.includes('cleanup_old_update_binary()'));
@@ -168,11 +187,12 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
   assert.ok(uiRs.includes('Stroke::new(1.2_f32'));
   assert.ok(uiRs.includes('Choose Apps'));
   assert.ok(uiRs.includes('0..=100'));
-  assert.ok(uiRs.includes('Click Duty Cycle %'));
+  assert.ok(uiRs.includes('Button hold %'));
+  assert.ok(uiRs.includes('Human-like'));
   assert.ok(uiRs.includes('reset_clicks'));
-  assert.ok(uiRs.includes('Esc Fail-Safe'));
-  assert.ok(uiRs.includes('Corner (0,0) Fail-Safe'));
-  assert.ok(uiRs.includes('Close X -> Tray'));
+  assert.ok(uiRs.includes('Esc stops'));
+  assert.ok(uiRs.includes('Corner stop (0,0)'));
+  assert.ok(uiRs.includes('Close (X) hides to tray'));
   assert.ok(uiRs.includes('fn trigger_clean_exit'));
   assert.ok(uiRs.includes('self._tray = None;'));
   assert.ok(uiRs.includes('Updates (GitHub / Local)'));
@@ -186,16 +206,19 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
   assert.ok(uiRs.includes('.password(true)'));
   assert.ok(uiRs.includes('Reload TOML'));
   assert.ok(uiRs.includes('ViewportCommand::CancelClose'));
-  assert.ok(uiRs.includes('ViewportCommand::Visible(false)'));
+  assert.ok(uiRs.includes('hide_main_window'));
   assert.ok(uiRs.includes('WindowLevel::AlwaysOnTop'));
   assert.ok(uiRs.includes('from_millis(400)'));
-  assert.ok(uiRs.includes('Pick X/Y'));
+  assert.ok(uiRs.includes('Pick Spot'));
   assert.ok(uiRs.includes('uipi_blocked'));
   assert.ok(uiRs.includes('START'));
 
   const injectorRs = files.find((f) => f.path === 'src/injector.rs')!.content;
   assert.ok(injectorRs.includes('send_atomic_batch'));
-  assert.ok(injectorRs.includes('[down; 64]'));
+  assert.ok(injectorRs.includes('send_prepared_batch'));
+  assert.ok(injectorRs.includes('send_raw_slice'));
+  assert.ok(injectorRs.includes('VirtualScreenMetrics'));
+  assert.ok(injectorRs.includes('[down; 256]'));
   assert.ok(!injectorRs.includes('SendMessageTimeoutW'));
   assert.ok(injectorRs.includes('RealChildWindowFromPoint'));
   assert.ok(injectorRs.includes('ScreenToClient'));

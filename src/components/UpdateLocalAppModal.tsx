@@ -1,5 +1,5 @@
 import { memo, useMemo, useState } from 'react';
-import { Check, Copy, FolderSync, RefreshCw, Terminal, X } from 'lucide-react';
+import { Check, Copy, FolderSync, Terminal, X } from 'lucide-react';
 import { generateRustCrate } from '../core/rustGenerator';
 import type { HyperClickConfig } from '../core/types';
 import { generatePowerShellUpdateScript, planFolderSyncFiles } from '../utils/updater';
@@ -99,7 +99,6 @@ export const UpdateLocalAppModal = memo(function UpdateLocalAppModal({
       let repoRoot: FsDirectoryHandleLike | null = null;
       let targetRoot = await win.showDirectoryPicker({ mode: 'readwrite' });
 
-      // If user selected repo root containing `hyperclick/Cargo.toml`, step into `hyperclick`
       try {
         await targetRoot.getFileHandle('Cargo.toml');
       } catch {
@@ -223,11 +222,11 @@ export const UpdateLocalAppModal = memo(function UpdateLocalAppModal({
         <div className="flex items-start justify-between gap-4 border-b border-zinc-800 pb-4">
           <div>
             <h2 id="update-local-title" className="font-display text-lg font-semibold text-white">
-              Update Local App (No ZIP)
+              Update Local App
             </h2>
             <p className="mt-1 text-xs text-zinc-400">
-              Update your existing <code className="font-mono text-zinc-200">hyperclick/</code> folder in place while keeping your{' '}
-              <code className="font-mono text-zinc-200">target/</code> cache for fast incremental builds.
+              Sync changed files to your local <code className="font-mono text-zinc-200">hyperclick/</code> folder while preserving{' '}
+              <code className="font-mono text-zinc-200">target/</code> for fast builds.
             </p>
           </div>
           <button
@@ -240,42 +239,42 @@ export const UpdateLocalAppModal = memo(function UpdateLocalAppModal({
           </button>
         </div>
 
-        <div className="mt-4 space-y-4">
-          <div className="flex flex-wrap gap-3">
-            <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2 text-xs text-zinc-200">
+        <div className="divide-y divide-zinc-800/80">
+          <div className="flex flex-wrap gap-x-6 gap-y-2 py-4 text-xs text-zinc-200">
+            <label className="flex cursor-pointer items-center gap-2">
               <input
                 type="checkbox"
                 checked={overwriteConfig}
                 onChange={(e) => setOverwriteConfig(e.target.checked)}
                 className="h-4 w-4 accent-cyan-400"
               />
-              <span>Overwrite hyperclick.toml with studio settings</span>
+              <span>Overwrite hyperclick.toml with Studio settings</span>
             </label>
 
-            <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2 text-xs text-zinc-200">
+            <label className="flex cursor-pointer items-center gap-2">
               <input
                 type="checkbox"
                 checked={autoLaunchAfterBuild}
                 onChange={(e) => setAutoLaunchAfterBuild(e.target.checked)}
                 className="h-4 w-4 accent-cyan-400"
               />
-              <span>Auto-launch after PowerShell rebuild</span>
+              <span>Auto-launch after rebuild</span>
             </label>
           </div>
 
-          <div className="rounded-xl border border-zinc-800 bg-[#09090b] p-4 space-y-3">
+          <div className="space-y-3 py-4">
             <div className="flex items-center justify-between gap-3">
               <div>
-                <p className="text-sm font-semibold text-white">1. Sync Local Folder Directly</p>
+                <p className="text-sm font-semibold text-white">Sync Local Folder</p>
                 <p className="text-xs text-zinc-400">
-                  Pick your existing <code className="font-mono text-zinc-300">hyperclick</code> folder once — only changed files are written.
+                  Pick your <code className="font-mono text-zinc-300">hyperclick</code> folder to write only changed files.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={handleSyncFolder}
                 disabled={syncing}
-                className="inline-flex items-center gap-2 rounded-lg bg-cyan-500 px-3.5 py-2 text-xs font-semibold text-zinc-950 hover:bg-cyan-400 disabled:opacity-60 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-2 rounded-lg bg-cyan-400 px-3.5 py-2 text-xs font-semibold text-zinc-950 hover:bg-cyan-300 disabled:opacity-60 whitespace-nowrap shrink-0"
               >
                 <FolderSync className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{syncing ? 'Syncing...' : 'Pick Folder & Update'}</span>
@@ -284,7 +283,7 @@ export const UpdateLocalAppModal = memo(function UpdateLocalAppModal({
 
             {!pickerSupported && (
               <p className="text-xs text-amber-400">
-                Direct folder picker works in Chrome or Edge. Use Option 2 below in this browser.
+                Direct folder picker requires Chrome or Edge. Use the PowerShell updater below instead.
               </p>
             )}
 
@@ -302,11 +301,11 @@ export const UpdateLocalAppModal = memo(function UpdateLocalAppModal({
             )}
           </div>
 
-          <div className="rounded-xl border border-zinc-800 bg-[#09090b] p-4 space-y-3">
+          <div className="space-y-3 py-4">
             <div>
-              <p className="text-sm font-semibold text-white">2. One-Paste PowerShell Incremental Updater</p>
+              <p className="text-sm font-semibold text-white">PowerShell Updater</p>
               <p className="text-xs text-zinc-400">
-                Stops any running <code className="font-mono text-zinc-300">hyperclick.exe</code>, updates changed source files, runs{' '}
+                Stops <code className="font-mono text-zinc-300">hyperclick.exe</code>, updates files, runs{' '}
                 <code className="font-mono text-zinc-300">cargo build --release</code>, and relaunches.
               </p>
             </div>
@@ -333,7 +332,7 @@ export const UpdateLocalAppModal = memo(function UpdateLocalAppModal({
               <button
                 type="button"
                 onClick={handleDownloadPs1}
-                className="inline-flex items-center gap-2 rounded-lg border border-zinc-800 bg-[#111114] px-3.5 py-2 text-xs font-medium text-zinc-300 hover:border-zinc-700 hover:text-white whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-2 rounded-lg border border-zinc-800 bg-[#09090b] px-3.5 py-2 text-xs font-medium text-zinc-300 hover:border-zinc-700 hover:text-white whitespace-nowrap shrink-0"
               >
                 <Terminal className="h-3.5 w-3.5 text-cyan-400" aria-hidden="true" />
                 <span>Save update-hyperclick.ps1</span>
@@ -341,13 +340,12 @@ export const UpdateLocalAppModal = memo(function UpdateLocalAppModal({
             </div>
           </div>
 
-          <div className="rounded-xl border border-zinc-800 bg-[#09090b] p-4 space-y-3">
+          <div className="space-y-3 py-4">
             <div>
-              <p className="text-sm font-semibold text-white">3. GitHub Repo &amp; Releases (git pull / self_update)</p>
+              <p className="text-sm font-semibold text-white">GitHub Releases &amp; Git Pull</p>
               <p className="text-xs text-zinc-400">
-                Set <code className="font-mono text-zinc-300">owner/repo</code> in{' '}
-                <code className="font-mono text-zinc-300">hyperclick.toml</code> for zero-Rust GitHub Releases and one-click{' '}
-                <code className="font-mono text-zinc-300">git pull</code> rebuilds.
+                Used only when you click <code className="font-mono text-zinc-300">Check for Updates</code> or{' '}
+                <code className="font-mono text-zinc-300">Git Pull &amp; Rebuild</code> inside the app.
               </p>
             </div>
 
@@ -360,45 +358,21 @@ export const UpdateLocalAppModal = memo(function UpdateLocalAppModal({
                 type="text"
                 value={config.githubRepo}
                 onChange={(e) => onChangeGithubRepo(e.target.value)}
-                placeholder="owner/hyperclick"
-                className="w-full rounded-lg border border-zinc-800 bg-[#111114] px-3 py-2 font-mono text-xs text-white placeholder:text-zinc-600 focus:border-cyan-500 focus:outline-none"
+                placeholder="dayukas/hyperclick"
+                className="w-full rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2 font-mono text-xs text-white placeholder:text-zinc-600 focus:border-cyan-500 focus:outline-none"
               />
             </div>
-
-            <div className="grid gap-2 text-xs text-zinc-400 sm:grid-cols-2">
-              <div className="rounded-lg border border-zinc-800/80 bg-[#111114] p-2.5">
-                <p className="font-medium text-zinc-200">Private/Local Git Repo</p>
-                <p className="mt-1">
-                  Run <code className="font-mono text-zinc-300">Updates → Git Pull &amp; Rebuild</code> inside{' '}
-                  <code className="font-mono text-zinc-300">hyperclick.exe</code> for automatic{' '}
-                  <code className="font-mono text-zinc-300">git pull --ff-only</code> +{' '}
-                  <code className="font-mono text-zinc-300">cargo build --release</code>.
-                </p>
-              </div>
-              <div className="rounded-lg border border-zinc-800/80 bg-[#111114] p-2.5">
-                <p className="font-medium text-zinc-200">Direct .exe Self-Update</p>
-                <p className="mt-1">
-                  Push a tag like <code className="font-mono text-zinc-300">v0.8.2</code> to trigger{' '}
-                  <code className="font-mono text-zinc-300">.github/workflows/release.yml</code>. Network calls only happen on{' '}
-                  <code className="font-mono text-zinc-300">Check for Updates</code>.
-                </p>
-              </div>
-            </div>
           </div>
+        </div>
 
-          <div className="flex items-center justify-between gap-4 border-t border-zinc-800 pt-3">
-            <span className="inline-flex items-center gap-1.5 text-xs text-zinc-400">
-              <RefreshCw className="h-3.5 w-3.5 text-cyan-400" aria-hidden="true" />
-              <span>Inside HyperClick.exe, use Updates → Check for Updates or Git Pull &amp; Rebuild.</span>
-            </span>
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-lg border border-zinc-700 bg-zinc-900 px-4 py-1.5 text-xs font-medium text-white hover:bg-zinc-800 whitespace-nowrap shrink-0"
-            >
-              Done
-            </button>
-          </div>
+        <div className="flex items-center justify-end border-t border-zinc-800 pt-4">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg border border-zinc-700 bg-zinc-900 px-4 py-1.5 text-xs font-medium text-white hover:bg-zinc-800 whitespace-nowrap shrink-0"
+          >
+            Done
+          </button>
         </div>
       </div>
     </div>

@@ -5,7 +5,7 @@ Zero bloat, zero telemetry, standalone Windows binary, lock-free cache-padded at
 ## Engineered From Windows Internals
 - **Fastest Scheduling & Timing**: `HIGH_PRIORITY_CLASS`, `THREAD_PRIORITY_TIME_CRITICAL`, `SetProcessWorkingSetSize`, `NtSetTimerResolution(5000)` + `NtDelayExecution`, `SetThreadPriorityBoost(true)`, EcoQoS opt-out, `GetLogicalProcessorInformationEx` P-Core affinity, and dynamic `avrt.dll` MMCSS `"Games"`.
 - **Reliable Global Hotkeys**: Dual `GetModuleHandleW` LL hooks + `TIME_CRITICAL` `GetAsyncKeyState` poller with atomic edge deduplication and self-injection filtering (`dwExtraInfo` + `LLMHF_INJECTED`).
-- **Simple Controls**: 1-click hotkey capture (`Esc` to cancel), `Hold` / `Toggle`, `Single` / `Double` / `Hold Down`, `0%–100%` duty cycle (`0%` = single atomic `SendInput` pair), `1–32` tight batch unlimited mode, `Cursor` / `Fixed X,Y`, `Choose Apps`, and 0%-CPU tray hiding.
+- **Simple Controls**: 1-click hotkey capture (`Esc` to cancel), `Hold` / `Toggle`, `Single` / `Double` / `Hold Down`, `0%–100%` duty cycle (`0%` = single atomic `SendInput` pair), dedicated `TIME_CRITICAL` spin-locking Unlimited Mode (`1–128` batch), `Cursor` / `Fixed X,Y`, `Choose Apps`, and 0%-CPU tray hiding.
 
 ## Build on Windows (w64devkit + Rust GNU)
 ```powershell

@@ -87,7 +87,6 @@ export default function App() {
             config={config}
             onChange={setConfig}
             onApplyPreset={handleApplyPreset}
-            onOpenRustSource={() => setActiveTab('crate')}
           />
         )}
 
@@ -96,16 +95,13 @@ export default function App() {
             config={config}
             selectedFilePath={selectedRustFile}
             onSelectFilePath={setSelectedRustFile}
-            onDownloadCrate={handleDownloadCrate}
-            onOpenUpdateModal={() => setIsUpdateModalOpen(true)}
-            isExporting={isExporting}
           />
         )}
       </main>
 
       <footer className="border-t border-zinc-900 bg-black">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-4 text-xs text-zinc-500 sm:px-6">
-          <span>HyperClick · Pure-Black Native Rust Auto-Clicker · Zero Telemetry</span>
+          <span>HyperClick</span>
           <button
             type="button"
             onClick={() => setActiveTab(activeTab === 'studio' ? 'crate' : 'studio')}

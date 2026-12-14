@@ -89,16 +89,23 @@ impl ClickType {
 pub enum PositionMode {
     Cursor = 0,
     Fixed = 1,
+    Sequence = 2,
 }
 
 impl PositionMode {
     pub fn from_u8(v: u8) -> Self {
-        if v == 1 {
-            Self::Fixed
-        } else {
-            Self::Cursor
+        match v {
+            1 => Self::Fixed,
+            2 => Self::Sequence,
+            _ => Self::Cursor,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClickWaypoint {
+    pub x: i32,
+    pub y: i32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,6 +128,7 @@ pub struct HyperClickConfig {
     pub position_mode: PositionMode,
     pub fixed_x: i32,
     pub fixed_y: i32,
+    pub waypoints: Vec<ClickWaypoint>,
     pub trigger_mode: TriggerMode,
     pub hotkey_label: String,
     pub hotkey_vk: u32,
@@ -131,6 +139,9 @@ pub struct HyperClickConfig {
     pub sound_feedback: bool,
     pub gaussian_jitter_enabled: bool,
     pub jitter_std_dev_us: u64,
+    pub humanize_spread_pct: u8,
+    pub spatial_jitter_px: u8,
+    pub fatigue_pause_enabled: bool,
     pub anti_freeze_queue_limit: u32,
     pub batch_size: usize,
     pub ignore_timer_power_throttling: bool,
@@ -159,6 +170,7 @@ impl Default for HyperClickConfig {
             position_mode: PositionMode::Cursor,
             fixed_x: 960,
             fixed_y: 540,
+            waypoints: vec![],
             trigger_mode: TriggerMode::Hold,
             hotkey_label: "XBUTTON2".to_string(),
             hotkey_vk: 0x06,
@@ -169,8 +181,11 @@ impl Default for HyperClickConfig {
             sound_feedback: true,
             gaussian_jitter_enabled: false,
             jitter_std_dev_us: 120,
+            humanize_spread_pct: 18,
+            spatial_jitter_px: 0,
+            fatigue_pause_enabled: false,
             anti_freeze_queue_limit: 24,
-            batch_size: 16,
+            batch_size: 32,
             ignore_timer_power_throttling: true,
             window_filter_enabled: false,
             window_filter_pattern: "Minecraft".to_string(),
@@ -269,6 +284,66 @@ pub fn cleanup_old_update_binary() {
 }
 
 impl HyperClickConfig {
+    #[allow(dead_code)]
+    pub fn apply_preset(&mut self, key: &str) {
+        match key {
+            "fast_100" => {
+                self.profile_name = "Fast 100 CPS".to_string();
+                self.mode = ClickMode::TargetCps;
+                self.target_cps = 100;
+                self.unlimited_anti_freeze = false;
+                self.duty_cycle_pct = 0;
+                self.click_type = ClickType::Single;
+                self.gaussian_jitter_enabled = false;
+                self.jitter_std_dev_us = 0;
+                self.spatial_jitter_px = 0;
+                self.fatigue_pause_enabled = false;
+                self.batch_size = 16;
+            }
+            "ultra_1000" => {
+                self.profile_name = "Ultra 1,000 CPS".to_string();
+                self.mode = ClickMode::TargetCps;
+                self.target_cps = 1000;
+                self.unlimited_anti_freeze = false;
+                self.duty_cycle_pct = 0;
+                self.click_type = ClickType::Single;
+                self.gaussian_jitter_enabled = false;
+                self.jitter_std_dev_us = 120;
+                self.spatial_jitter_px = 0;
+                self.fatigue_pause_enabled = false;
+                self.batch_size = 16;
+            }
+            "max_antifreeze" => {
+                self.profile_name = "Max Batch".to_string();
+                self.mode = ClickMode::MaxAntiFreeze;
+                self.target_cps = 5000;
+                self.unlimited_anti_freeze = true;
+                self.duty_cycle_pct = 0;
+                self.click_type = ClickType::Single;
+                self.gaussian_jitter_enabled = false;
+                self.jitter_std_dev_us = 0;
+                self.spatial_jitter_px = 0;
+                self.fatigue_pause_enabled = false;
+                self.batch_size = 64;
+            }
+            "humanized_20" => {
+                self.profile_name = "Humanized 20 CPS".to_string();
+                self.mode = ClickMode::TargetCps;
+                self.target_cps = 20;
+                self.unlimited_anti_freeze = false;
+                self.duty_cycle_pct = 35;
+                self.click_type = ClickType::Single;
+                self.gaussian_jitter_enabled = true;
+                self.humanize_spread_pct = 24;
+                self.jitter_std_dev_us = 3200;
+                self.spatial_jitter_px = 2;
+                self.fatigue_pause_enabled = true;
+                self.batch_size = 1;
+            }
+            _ => {}
+        }
+    }
+
     pub fn load_or_default(path: impl AsRef<Path>) -> Self {
         let mut cfg: Self = match fs::read_to_string(path) {
             Ok(raw) => toml::from_str(&raw).unwrap_or_default(),
@@ -280,6 +355,8 @@ impl HyperClickConfig {
             cfg.mode = ClickMode::MaxAntiFreeze;
         }
         cfg.duty_cycle_pct = cfg.duty_cycle_pct.min(100);
+        cfg.humanize_spread_pct = cfg.humanize_spread_pct.min(75);
+        cfg.spatial_jitter_px = cfg.spatial_jitter_px.min(6);
         if cfg.source_dir.trim().is_empty() {
             cfg.source_dir = detect_source_dir();
         }
@@ -368,6 +445,9 @@ pub struct AtomicEngineConfig {
     pub sound_feedback: AtomicBool,
     pub gaussian_jitter_enabled: AtomicBool,
     pub jitter_std_dev_us: AtomicU64,
+    pub humanize_spread_pct: AtomicU8,
+    pub spatial_jitter_px: AtomicU8,
+    pub fatigue_pause_enabled: AtomicBool,
     pub anti_freeze_queue_limit: AtomicU32,
     pub batch_size: AtomicU32,
     pub window_filter_enabled: AtomicBool,
@@ -375,6 +455,8 @@ pub struct AtomicEngineConfig {
     pub click_limit_count: AtomicU64,
     pub filter_version: AtomicU64,
     pub filter_strings: RwLock<(Vec<String>, String, String)>,
+    pub waypoints_version: AtomicU64,
+    pub waypoints: RwLock<Vec<ClickWaypoint>>,
 }
 
 impl AtomicEngineConfig {
@@ -394,8 +476,11 @@ impl AtomicEngineConfig {
             sound_feedback: AtomicBool::new(cfg.sound_feedback),
             gaussian_jitter_enabled: AtomicBool::new(cfg.gaussian_jitter_enabled),
             jitter_std_dev_us: AtomicU64::new(cfg.jitter_std_dev_us),
+            humanize_spread_pct: AtomicU8::new(cfg.humanize_spread_pct.min(75)),
+            spatial_jitter_px: AtomicU8::new(cfg.spatial_jitter_px.min(6)),
+            fatigue_pause_enabled: AtomicBool::new(cfg.fatigue_pause_enabled),
             anti_freeze_queue_limit: AtomicU32::new(cfg.anti_freeze_queue_limit),
-            batch_size: AtomicU32::new(cfg.batch_size.clamp(1, 32) as u32),
+            batch_size: AtomicU32::new(cfg.batch_size.clamp(1, 128) as u32),
             window_filter_enabled: AtomicBool::new(cfg.window_filter_enabled),
             click_limit_enabled: AtomicBool::new(cfg.click_limit_enabled),
             click_limit_count: AtomicU64::new(cfg.click_limit_count),
@@ -405,6 +490,8 @@ impl AtomicEngineConfig {
                 cfg.window_filter_pattern.clone(),
                 cfg.target_hwnd_title.clone(),
             )),
+            waypoints_version: AtomicU64::new(1),
+            waypoints: RwLock::new(cfg.waypoints.clone()),
         }
     }
 
@@ -430,10 +517,16 @@ impl AtomicEngineConfig {
             .store(cfg.gaussian_jitter_enabled, Ordering::Release);
         self.jitter_std_dev_us
             .store(cfg.jitter_std_dev_us, Ordering::Release);
+        self.humanize_spread_pct
+            .store(cfg.humanize_spread_pct.min(75), Ordering::Release);
+        self.spatial_jitter_px
+            .store(cfg.spatial_jitter_px.min(6), Ordering::Release);
+        self.fatigue_pause_enabled
+            .store(cfg.fatigue_pause_enabled, Ordering::Release);
         self.anti_freeze_queue_limit
             .store(cfg.anti_freeze_queue_limit, Ordering::Release);
         self.batch_size
-            .store(cfg.batch_size.clamp(1, 32) as u32, Ordering::Release);
+            .store(cfg.batch_size.clamp(1, 128) as u32, Ordering::Release);
         self.window_filter_enabled
             .store(cfg.window_filter_enabled, Ordering::Release);
         self.click_limit_enabled
@@ -447,6 +540,12 @@ impl AtomicEngineConfig {
                 cfg.target_hwnd_title.clone(),
             );
             self.filter_version.fetch_add(1, Ordering::Release);
+        }
+        if let Ok(mut wp_guard) = self.waypoints.write() {
+            if *wp_guard != cfg.waypoints {
+                *wp_guard = cfg.waypoints.clone();
+                self.waypoints_version.fetch_add(1, Ordering::Release);
+            }
         }
     }
 }

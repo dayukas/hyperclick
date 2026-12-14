@@ -56,7 +56,9 @@ fn monotonic_ms() -> u64 {
 
 #[inline(always)]
 fn need_mouse_hook(s: &HookShared) -> bool {
-    s.hotkey_is_mouse.load(Ordering::Acquire)
+    let same_mouse_trigger = s.hotkey_is_mouse.load(Ordering::Acquire)
+        && s.hotkey_vk.load(Ordering::Acquire) == s.injected_button_vk.load(Ordering::Acquire);
+    same_mouse_trigger
         || s.capturing_next.load(Ordering::Acquire)
         || s.picking_coord.load(Ordering::Acquire)
 }
@@ -82,6 +84,9 @@ pub fn is_clicker_active() -> bool {
 pub fn set_clicker_active(value: bool) {
     if let Some(s) = HOOK_SHARED.get() {
         s.active.0.store(value, Ordering::Release);
+        if value {
+            crate::engine::wake_unlimited_worker();
+        }
     }
 }
 
@@ -419,9 +424,16 @@ fn handle_trigger_edge(s: &HookShared, is_down: bool) {
 
     if s.trigger_mode_hold.load(Ordering::Acquire) {
         s.active.0.store(is_down, Ordering::Release);
+        if is_down {
+            crate::engine::wake_unlimited_worker();
+        }
     } else if is_down {
         let prev = s.active.0.load(Ordering::Acquire);
-        s.active.0.store(!prev, Ordering::Release);
+        let next = !prev;
+        s.active.0.store(next, Ordering::Release);
+        if next {
+            crate::engine::wake_unlimited_worker();
+        }
     }
 }
 

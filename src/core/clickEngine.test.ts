@@ -7,6 +7,8 @@ import {
   estimateDeliveredCps,
   evaluateHookPacket,
   sampleGaussianUs,
+  sampleLogNormalUs,
+  sampleSpatialOffset,
 } from './clickEngine';
 import { DEFAULT_HYPERCLICK_CONFIG } from './types';
 
@@ -34,13 +36,24 @@ test('computeClickWaitUs calculates microsecond duty cycle split accurately', ()
   assert.equal(unlimited.waitUs, 0);
 });
 
-test('Gaussian jitter remains clamped within +/- 3 sigma', () => {
+test('Gaussian and log-normal humanization + spatial micro-jitter remain bounded around target', () => {
   const rng = createPrng(42);
+  let sumLn = 0;
   for (let i = 0; i < 400; i++) {
     const sample = sampleGaussianUs(rng, 500);
     assert.ok(sample >= -1500 && sample <= 1500, `Unexpected outlier: ${sample}`);
+
+    const lnSample = sampleLogNormalUs(rng, 50000, 20);
+    assert.ok(lnSample >= 20 && lnSample <= 150000, `Unexpected log-normal outlier: ${lnSample}`);
+    sumLn += lnSample;
+
+    const { ox, oy } = sampleSpatialOffset(rng, 3);
+    assert.ok(ox >= -3 && ox <= 3 && oy >= -3 && oy <= 3, `Spatial drift exceeded +/-3px: ${ox},${oy}`);
   }
+  const meanLn = sumLn / 400;
+  assert.ok(meanLn > 44000 && meanLn < 56000, `Log-normal mean drifted: ${meanLn}`);
   assert.equal(sampleGaussianUs(rng, 0), 0);
+  assert.deepEqual(sampleSpatialOffset(rng, 0), { ox: 0, oy: 0 });
 });
 
 test('estimateDeliveredCps scales cleanly for single, double, hold, and unlimited modes', () => {

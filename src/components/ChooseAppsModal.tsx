@@ -42,7 +42,7 @@ export const ChooseAppsModal = memo(function ChooseAppsModal({
               Choose Apps
             </h2>
             <p className="mt-0.5 text-xs text-zinc-400">
-              In Rust, <code className="font-mono text-zinc-200">EnumWindows</code> lists active windows and caches the focused HWND.
+              Only click when one of the selected windows is in focus.
             </p>
           </div>
           <button
@@ -55,17 +55,15 @@ export const ChooseAppsModal = memo(function ChooseAppsModal({
           </button>
         </div>
 
-        <div className="mt-4 max-h-64 space-y-2 overflow-y-auto pr-1">
+        <div className="mt-3 max-h-64 divide-y divide-zinc-800/70 overflow-y-auto pr-1">
           {OPEN_WINDOWS_CATALOG.map((win) => {
             const label = `${win.title} (${win.processName})`;
             const checked = selectedApps.includes(label);
             return (
               <label
                 key={win.hwnd}
-                className={`flex cursor-pointer items-center justify-between gap-3 rounded-lg border px-3.5 py-2.5 text-sm transition-colors ${
-                  checked
-                    ? 'border-cyan-500/60 bg-cyan-950/30 text-white'
-                    : 'border-zinc-800 bg-[#09090b] text-zinc-300 hover:border-zinc-700 hover:bg-zinc-900'
+                className={`flex cursor-pointer items-center justify-between gap-3 px-2 py-2.5 text-sm transition-colors ${
+                  checked ? 'text-white' : 'text-zinc-300 hover:bg-zinc-900/50'
                 }`}
               >
                 <div className="flex items-center gap-3 min-w-0">
@@ -73,7 +71,7 @@ export const ChooseAppsModal = memo(function ChooseAppsModal({
                     type="checkbox"
                     checked={checked}
                     onChange={() => onToggleApp(label)}
-                    className="h-4 w-4 accent-cyan-400"
+                    className="h-4 w-4 accent-cyan-400 shrink-0"
                   />
                   <span className="truncate">{win.title}</span>
                 </div>
@@ -117,7 +115,7 @@ export const ChooseAppsModal = memo(function ChooseAppsModal({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg bg-cyan-500 px-4 py-2 text-sm font-semibold text-zinc-950 hover:bg-cyan-400 whitespace-nowrap shrink-0"
+            className="rounded-lg bg-cyan-400 px-4 py-2 text-sm font-semibold text-zinc-950 hover:bg-cyan-300 whitespace-nowrap shrink-0"
           >
             Done
           </button>
