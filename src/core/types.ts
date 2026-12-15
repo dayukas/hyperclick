@@ -54,6 +54,7 @@ export interface HyperClickConfig {
   sourceDir: string;
   githubRepo: string;
   dwExtraInfoMagic: string;
+  uiTheme?: 'glass' | 'normal';
 }
 
 export const DEFAULT_HYPERCLICK_CONFIG: HyperClickConfig = {
@@ -101,6 +102,7 @@ export const DEFAULT_HYPERCLICK_CONFIG: HyperClickConfig = {
   sourceDir: '',
   githubRepo: '',
   dwExtraInfoMagic: '0x4859_5045_5243_4C4B',
+  uiTheme: 'glass',
 };
 
 export const PRESET_PROFILES: Record<string, Partial<HyperClickConfig>> = {

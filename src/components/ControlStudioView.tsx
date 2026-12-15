@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppWindow, Crosshair, Play, RotateCcw, Square } from 'lucide-react';
 import { computeClickWaitUs, estimateDeliveredCps, formatDurationUs } from '../core/clickEngine';
+import { getThemeTokens, type StudioTheme } from '../core/theme';
 import {
   PRESET_PROFILES,
   type ClickButton,
@@ -14,6 +15,8 @@ import { InteractiveMousePainter } from './InteractiveMousePainter';
 
 interface ControlStudioViewProps {
   config: HyperClickConfig;
+  theme: StudioTheme;
+  onChangeTheme: (theme: StudioTheme) => void;
   onChange: (updater: (prev: HyperClickConfig) => HyperClickConfig) => void;
   onApplyPreset: (presetKey: string) => void;
 }
@@ -55,6 +58,8 @@ function mapMouseButtonToWin32(button: number): { label: string; vkHex: string }
 
 export function ControlStudioView({
   config,
+  theme,
+  onChangeTheme,
   onChange,
   onApplyPreset,
 }: ControlStudioViewProps) {
@@ -67,6 +72,8 @@ export function ControlStudioView({
   const [testTimestamps, setTestTimestamps] = useState<number[]>([]);
   const captureBtnRef = useRef<HTMLButtonElement | null>(null);
   const pickBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  const tokens = getThemeTokens(theme);
 
   const timing = useMemo(
     () =>
@@ -283,25 +290,51 @@ export function ControlStudioView({
   ];
 
   const quickCpsPresets = [10, 100, 1000, 3000];
+  const activePresetClass = tokens.isGlass
+    ? 'bg-white/[0.14] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]'
+    : 'bg-zinc-800 text-white';
 
   return (
     <section aria-labelledby="studio-heading" className="space-y-6">
-      <div className="flex flex-col gap-4 border-b border-zinc-800 pb-5 lg:flex-row lg:items-center lg:justify-between">
-        <div className="space-y-1">
+      <div className={`flex flex-col gap-4 border-b pb-6 lg:flex-row lg:items-end lg:justify-between ${tokens.sectionDivider}`}>
+        <div className="space-y-1.5">
           <h1
             id="studio-heading"
-            className="font-display text-2xl font-bold tracking-tight text-white sm:text-3xl text-balance"
+            className="font-display text-2xl font-bold tracking-[-0.025em] text-white sm:text-3xl text-balance"
           >
             HyperClick Studio
           </h1>
-          <p className="text-sm text-zinc-400">
-            Configure hotkey, click rate, and target button, then test live or export to Windows.
+          <p className="max-w-2xl text-sm leading-relaxed text-zinc-400">
+            Dial in your trigger, pacing, and target spot, then try it live below before exporting to Windows.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <div
-            className="flex flex-wrap items-center gap-1 rounded-lg border border-zinc-800 bg-[#111114] p-1"
+            className={`grid grid-cols-2 gap-1 rounded-lg p-1 ${tokens.wellSurface}`}
+            role="group"
+            aria-label="Workbench theme"
+          >
+            {(['glass', 'normal'] as StudioTheme[]).map((option) => {
+              const active = theme === option;
+              return (
+                <button
+                  key={option}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => onChangeTheme(option)}
+                  className={`hc-btn rounded-md px-3 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 ${
+                    active ? tokens.activeSegment : tokens.inactiveSegment
+                  }`}
+                >
+                  {option === 'glass' ? 'Frosted' : 'Normal'}
+                </button>
+              );
+            })}
+          </div>
+
+          <div
+            className={`flex flex-wrap items-center gap-1 rounded-lg p-1 ${tokens.wellSurface}`}
             role="group"
             aria-label="Speed presets"
           >
@@ -312,8 +345,8 @@ export function ControlStudioView({
                   key={key}
                   type="button"
                   onClick={() => onApplyPreset(key)}
-                  className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                    active ? 'bg-zinc-800 text-white' : 'text-zinc-400 hover:text-white'
+                  className={`hc-btn rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 ${
+                    active ? activePresetClass : tokens.inactiveSegment
                   }`}
                 >
                   {preset.profileName}
@@ -325,10 +358,8 @@ export function ControlStudioView({
           <button
             type="button"
             onClick={() => setTestRunning((v) => !v)}
-            className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
-              testRunning
-                ? 'bg-rose-600 text-white hover:bg-rose-500'
-                : 'bg-cyan-400 text-zinc-950 hover:bg-cyan-300'
+            className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold whitespace-nowrap shrink-0 ${
+              testRunning ? tokens.dangerButton : tokens.primaryButton
             }`}
           >
             {testRunning ? (
@@ -346,13 +377,20 @@ export function ControlStudioView({
         </div>
       </div>
 
-      {/* Main 2-column Grid: Flat Surfaces with Clean Hairlines */}
+      {/* Main 2-column Grid */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Trigger */}
-        <div className="rounded-xl border border-zinc-800 bg-[#111114] p-6 lg:col-span-6 space-y-5">
-          <div className="flex items-center justify-between border-b border-zinc-800/80 pb-3">
-            <h2 className="font-display text-base font-semibold text-white">Trigger</h2>
-            <div className="flex items-center gap-2 shrink-0">
+        {/* Card 1: Trigger */}
+        <div className={`${tokens.cardSurface} p-6 sm:p-7 lg:col-span-6 space-y-5`}>
+          <div className={`flex items-start justify-between gap-4 border-b pb-4 ${tokens.sectionDivider}`}>
+            <div className="space-y-1">
+              <h2 className="font-display text-[17px] font-semibold tracking-[-0.015em] text-white">
+                Trigger
+              </h2>
+              <p className="text-xs leading-relaxed text-zinc-400">
+                Choose what wakes the clicker up and which apps it listens to.
+              </p>
+            </div>
+            <div className="flex items-center gap-2.5 shrink-0 pt-0.5">
               {config.windowFilterEnabled && (
                 <button
                   type="button"
@@ -363,7 +401,7 @@ export function ControlStudioView({
                       selectedApps: [],
                     }))
                   }
-                  className="text-xs text-zinc-400 hover:text-white"
+                  className="text-xs text-zinc-400 transition-colors hover:text-white"
                 >
                   Clear filter
                 </button>
@@ -371,7 +409,7 @@ export function ControlStudioView({
               <button
                 type="button"
                 onClick={() => setIsChooseAppsOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-zinc-800 whitespace-nowrap"
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium whitespace-nowrap ${tokens.subtleButton}`}
               >
                 <AppWindow className="h-3.5 w-3.5 text-cyan-400" aria-hidden="true" />
                 <span>
@@ -385,28 +423,34 @@ export function ControlStudioView({
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-              <p className="text-xs font-medium text-zinc-400">Hotkey</p>
+              <p className="text-[11px] font-medium tracking-[0.02em] text-zinc-400">
+                Start / stop hotkey
+              </p>
               <button
                 ref={captureBtnRef}
                 type="button"
                 onClick={() => setIsCapturingHotkey((v) => !v)}
-                className={`mt-2 w-full rounded-lg border px-3.5 py-2 text-left font-mono text-sm font-medium transition-colors whitespace-nowrap ${
+                className={`hc-btn mt-2 w-full rounded-lg border px-3.5 py-2 text-left font-mono text-sm font-medium whitespace-nowrap ${
                   isCapturingHotkey
-                    ? 'border-cyan-400 bg-cyan-950/40 text-cyan-300'
-                    : 'border-zinc-800 bg-[#09090b] text-white hover:border-zinc-700'
+                    ? 'border-cyan-400 bg-cyan-950/40 text-cyan-300 shadow-[0_0_20px_rgba(34,211,238,0.18)]'
+                    : `${tokens.inputSurface} hover:border-zinc-600`
                 }`}
               >
-                {isCapturingHotkey ? 'Press key or button...' : `Hotkey: ${config.hotkey}`}
+                {isCapturingHotkey ? 'Listening for key...' : `Bound to ${config.hotkey}`}
               </button>
-              <p className="mt-1.5 text-xs text-zinc-500">
-                Click and press any key or mouse button
+              <p className="mt-1.5 text-xs leading-relaxed text-zinc-500">
+                {isCapturingHotkey
+                  ? 'Press your preferred key or mouse button, or Esc to cancel.'
+                  : 'Click above, then tap any keyboard key or side mouse button.'}
               </p>
             </div>
 
             <div>
-              <p className="text-xs font-medium text-zinc-400">Trigger Behavior</p>
+              <p className="text-[11px] font-medium tracking-[0.02em] text-zinc-400">
+                Press style
+              </p>
               <div
-                className="mt-2 grid grid-cols-2 gap-1 rounded-lg border border-zinc-800 bg-[#09090b] p-1"
+                className={`mt-2 grid grid-cols-2 gap-1 rounded-lg p-1 ${tokens.wellSurface}`}
                 role="group"
                 aria-label="Trigger mode"
               >
@@ -422,10 +466,8 @@ export function ControlStudioView({
                           triggerMode: mode,
                         }))
                       }
-                      className={`rounded-md px-3 py-1.5 text-xs font-semibold capitalize transition-colors whitespace-nowrap ${
-                        active
-                          ? 'bg-cyan-400 text-zinc-950'
-                          : 'text-zinc-400 hover:text-white'
+                      className={`hc-btn rounded-md px-3 py-1.5 text-xs font-semibold capitalize whitespace-nowrap ${
+                        active ? tokens.activeSegment : tokens.inactiveSegment
                       }`}
                     >
                       {mode}
@@ -433,16 +475,16 @@ export function ControlStudioView({
                   );
                 })}
               </div>
-              <p className="mt-1.5 text-xs text-zinc-500">
+              <p className="mt-1.5 text-xs leading-relaxed text-zinc-500">
                 {config.triggerMode === 'hold'
-                  ? 'Clicks while held'
-                  : 'Press once to start or stop'}
+                  ? 'Clicks only while you hold the hotkey down.'
+                  : 'Tap once to start clicking, tap again to pause.'}
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-x-6 gap-y-2 border-t border-zinc-800/80 pt-4 text-xs text-zinc-200">
-            <label className="flex cursor-pointer items-center gap-2">
+          <div className={`flex flex-wrap gap-x-6 gap-y-2.5 border-t pt-4 text-xs text-zinc-200 ${tokens.sectionDivider}`}>
+            <label className="hc-check-row flex cursor-pointer items-center gap-2 hover:text-white">
               <input
                 type="checkbox"
                 checked={config.escFailsafe}
@@ -454,10 +496,10 @@ export function ControlStudioView({
                 }
                 className="h-4 w-4 accent-cyan-400 shrink-0"
               />
-              <span>Esc stops</span>
+              <span>Esc stops immediately</span>
             </label>
 
-            <label className="flex cursor-pointer items-center gap-2">
+            <label className="hc-check-row flex cursor-pointer items-center gap-2 hover:text-white">
               <input
                 type="checkbox"
                 checked={config.cornerFailsafe}
@@ -469,10 +511,10 @@ export function ControlStudioView({
                 }
                 className="h-4 w-4 accent-cyan-400 shrink-0"
               />
-              <span>Corner stop (0,0)</span>
+              <span>Corner stop (0, 0)</span>
             </label>
 
-            <label className="flex cursor-pointer items-center gap-2">
+            <label className="hc-check-row flex cursor-pointer items-center gap-2 hover:text-white">
               <input
                 type="checkbox"
                 checked={config.soundFeedback}
@@ -484,20 +526,27 @@ export function ControlStudioView({
                 }
                 className="h-4 w-4 accent-cyan-400 shrink-0"
               />
-              <span>Sound</span>
+              <span>Subtle chime</span>
             </label>
           </div>
         </div>
 
-        {/* Click Speed */}
-        <div className="rounded-xl border border-zinc-800 bg-[#111114] p-6 lg:col-span-6 space-y-5">
-          <div className="flex items-center justify-between border-b border-zinc-800/80 pb-3">
-            <h2 className="font-display text-base font-semibold text-white">Click Speed</h2>
-            <span className="font-mono text-xs font-semibold text-cyan-400 tabular-nums">
+        {/* Card 2: Click Speed */}
+        <div className={`${tokens.cardSurface} p-6 sm:p-7 lg:col-span-6 space-y-5`}>
+          <div className={`flex items-start justify-between gap-4 border-b pb-4 ${tokens.sectionDivider}`}>
+            <div className="space-y-1">
+              <h2 className="font-display text-[17px] font-semibold tracking-[-0.015em] text-white">
+                Click Speed
+              </h2>
+              <p className="text-xs leading-relaxed text-zinc-400">
+                Balance raw speed with natural, human-like timing.
+              </p>
+            </div>
+            <span className="pt-0.5 font-mono text-xs font-semibold text-cyan-400 tabular-nums shrink-0">
               {config.clickType === 'hold'
                 ? 'HOLD DOWN'
                 : config.unlimitedAntiFreeze
-                  ? `MAX SPEED · ${config.batchSize}x (${estimatedNativeCps} est.)`
+                  ? `MAX · ${config.batchSize}x (${estimatedNativeCps} est.)`
                   : config.intervalMode
                     ? config.intervalMs < 1000
                       ? `Every ${config.intervalMs} ms`
@@ -506,10 +555,10 @@ export function ControlStudioView({
             </span>
           </div>
 
-          <div className="space-y-3">
+          <div className="space-y-3.5">
             <div className="flex flex-wrap items-center gap-2">
               <div
-                className="grid grid-cols-3 gap-1 rounded-lg border border-zinc-800 bg-[#09090b] p-1"
+                className={`grid grid-cols-3 gap-1 rounded-lg p-1 ${tokens.wellSurface}`}
                 role="group"
                 aria-label="Speed mode"
               >
@@ -523,10 +572,10 @@ export function ControlStudioView({
                       mode: prev.mode === 'max_antifreeze' ? 'target_cps' : prev.mode,
                     }))
                   }
-                  className={`rounded-md px-3 py-1 text-xs font-semibold transition-colors ${
+                  className={`hc-btn rounded-md px-3 py-1 text-xs font-semibold ${
                     !config.unlimitedAntiFreeze && !config.intervalMode
-                      ? 'bg-cyan-400 text-zinc-950'
-                      : 'text-zinc-400 hover:text-white'
+                      ? tokens.activeSegment
+                      : tokens.inactiveSegment
                   }`}
                 >
                   CPS
@@ -541,10 +590,10 @@ export function ControlStudioView({
                       mode: prev.mode === 'max_antifreeze' ? 'target_cps' : prev.mode,
                     }))
                   }
-                  className={`rounded-md px-3 py-1 text-xs font-semibold transition-colors ${
+                  className={`hc-btn rounded-md px-3 py-1 text-xs font-semibold ${
                     !config.unlimitedAntiFreeze && config.intervalMode
-                      ? 'bg-cyan-400 text-zinc-950'
-                      : 'text-zinc-400 hover:text-white'
+                      ? tokens.activeSegment
+                      : tokens.inactiveSegment
                   }`}
                 >
                   Every
@@ -560,10 +609,8 @@ export function ControlStudioView({
                       batchSize: Math.max(4, prev.batchSize || 32),
                     }))
                   }
-                  className={`rounded-md px-3 py-1 text-xs font-semibold transition-colors ${
-                    config.unlimitedAntiFreeze
-                      ? 'bg-cyan-400 text-zinc-950'
-                      : 'text-zinc-400 hover:text-white'
+                  className={`hc-btn rounded-md px-3 py-1 text-xs font-semibold ${
+                    config.unlimitedAntiFreeze ? tokens.activeSegment : tokens.inactiveSegment
                   }`}
                 >
                   Max
@@ -586,7 +633,7 @@ export function ControlStudioView({
                         intervalMs: Math.round(secs * 1000),
                       }));
                     }}
-                    className="w-24 rounded-lg border border-zinc-800 bg-[#09090b] px-2.5 py-1.5 text-right font-mono text-xs tabular-nums text-white"
+                    className={`w-24 rounded-lg px-2.5 py-1.5 text-right font-mono text-xs tabular-nums ${tokens.inputSurface}`}
                   />
                   <span className="text-xs text-zinc-400">s</span>
                   {[500, 5000, 30000, 60000].map((ms) => (
@@ -599,13 +646,13 @@ export function ControlStudioView({
                           intervalMs: ms,
                         }))
                       }
-                      className={`rounded-md border px-2 py-1 font-mono text-xs transition-colors ${
+                      className={`hc-btn rounded-md border px-2 py-1 font-mono text-xs ${
                         config.intervalMs === ms
-                          ? 'border-cyan-500 bg-cyan-950/40 text-cyan-300'
-                          : 'border-zinc-800 bg-[#09090b] text-zinc-400 hover:text-white'
+                          ? 'border-cyan-500/80 bg-cyan-950/50 text-cyan-300'
+                          : `${tokens.inputSurface} text-zinc-400 hover:text-white`
                       }`}
                     >
-                      {ms < 1000 ? `${ms / 1000}s` : `${ms / 1000}s`}
+                      {`${ms / 1000}s`}
                     </button>
                   ))}
                 </div>
@@ -627,7 +674,7 @@ export function ControlStudioView({
                         targetCps: nextCps,
                       }));
                     }}
-                    className="w-24 rounded-lg border border-zinc-800 bg-[#09090b] px-2.5 py-1.5 text-right font-mono text-xs tabular-nums text-white"
+                    className={`w-24 rounded-lg px-2.5 py-1.5 text-right font-mono text-xs tabular-nums ${tokens.inputSurface}`}
                   />
                   {quickCpsPresets.map((cpsVal) => (
                     <button
@@ -639,10 +686,10 @@ export function ControlStudioView({
                           targetCps: cpsVal,
                         }))
                       }
-                      className={`rounded-md border px-2.5 py-1 font-mono text-xs tabular-nums transition-colors ${
+                      className={`hc-btn rounded-md border px-2.5 py-1 font-mono text-xs tabular-nums ${
                         config.targetCps === cpsVal
-                          ? 'border-cyan-500 bg-cyan-950/40 text-cyan-300'
-                          : 'border-zinc-800 bg-[#09090b] text-zinc-400 hover:text-white'
+                          ? 'border-cyan-500/80 bg-cyan-950/50 text-cyan-300'
+                          : `${tokens.inputSurface} text-zinc-400 hover:text-white`
                       }`}
                     >
                       {cpsVal}
@@ -667,19 +714,19 @@ export function ControlStudioView({
                     targetCps: nextCps,
                   }));
                 }}
-                className="w-full accent-cyan-400"
+                className="hc-slider w-full"
               />
             )}
           </div>
 
           {config.unlimitedAntiFreeze ? (
-            <div className="space-y-2 border-t border-zinc-800/80 pt-4">
+            <div className={`space-y-2.5 border-t pt-4 ${tokens.sectionDivider}`}>
               <div className="flex items-center justify-between gap-3 text-xs">
                 <label htmlFor="studio-batch-slider" className="font-medium text-zinc-300">
                   Batch size
                 </label>
                 <span className="font-mono text-cyan-400 tabular-nums">
-                  {config.batchSize} clicks / call
+                  {config.batchSize} clicks per burst
                 </span>
               </div>
               <input
@@ -696,20 +743,20 @@ export function ControlStudioView({
                     batchSize: nextBatch,
                   }));
                 }}
-                className="w-full accent-cyan-400"
+                className="hc-slider w-full"
               />
               <p className="text-xs text-cyan-400" data-testid="click-wait-readout">
-                Dedicated spin-lock thread · 0 ms delay
+                Dedicated spin-lock thread · zero wait between bursts
               </p>
             </div>
           ) : (
-            <div className="space-y-3 border-t border-zinc-800/80 pt-4">
+            <div className={`space-y-3 border-t pt-4 ${tokens.sectionDivider}`}>
               <div className="flex items-center justify-between gap-3 text-xs">
                 <label htmlFor="studio-duty-slider" className="font-medium text-zinc-300">
-                  Button hold %
+                  Press depth (hold %)
                 </label>
                 <div className="flex items-center gap-3">
-                  <label className="flex cursor-pointer items-center gap-1.5 text-zinc-300">
+                  <label className="hc-check-row flex cursor-pointer items-center gap-1.5 text-zinc-300 hover:text-white">
                     <input
                       type="checkbox"
                       checked={config.gaussianJitterEnabled}
@@ -721,7 +768,7 @@ export function ControlStudioView({
                       }
                       className="h-3.5 w-3.5 accent-cyan-400"
                     />
-                    <span>Human-like</span>
+                    <span>Humanize rhythm</span>
                   </label>
                   <input
                     aria-label="Button hold percentage input"
@@ -739,7 +786,7 @@ export function ControlStudioView({
                         dutyCyclePct: nextDuty,
                       }));
                     }}
-                    className="w-16 rounded-md border border-zinc-800 bg-[#09090b] px-2 py-1 text-right font-mono text-xs tabular-nums text-white"
+                    className={`w-16 rounded-md px-2 py-1 text-right font-mono text-xs tabular-nums ${tokens.inputSurface}`}
                   />
                 </div>
               </div>
@@ -757,13 +804,13 @@ export function ControlStudioView({
                     dutyCyclePct: nextDuty,
                   }));
                 }}
-                className="w-full accent-cyan-400"
+                className="hc-slider w-full"
               />
 
               {config.gaussianJitterEnabled && (
                 <div className="flex flex-wrap items-center gap-4 text-xs text-zinc-300">
                   <label className="flex items-center gap-2">
-                    <span className="text-zinc-400">Jitter %</span>
+                    <span className="text-zinc-400">Timing drift %</span>
                     <input
                       type="number"
                       min={0}
@@ -775,11 +822,11 @@ export function ControlStudioView({
                           humanizeSpreadPct: Math.max(0, Math.min(75, Number(e.target.value) || 0)),
                         }))
                       }
-                      className="w-14 rounded border border-zinc-800 bg-[#09090b] px-2 py-1 text-right font-mono tabular-nums text-white"
+                      className={`w-14 rounded px-2 py-1 text-right font-mono tabular-nums ${tokens.inputSurface}`}
                     />
                   </label>
                   <label className="flex items-center gap-2">
-                    <span className="text-zinc-400">Drift px</span>
+                    <span className="text-zinc-400">Wobble px</span>
                     <input
                       type="number"
                       min={0}
@@ -791,10 +838,10 @@ export function ControlStudioView({
                           spatialJitterPx: Math.max(0, Math.min(6, Number(e.target.value) || 0)),
                         }))
                       }
-                      className="w-14 rounded border border-zinc-800 bg-[#09090b] px-2 py-1 text-right font-mono tabular-nums text-white"
+                      className={`w-14 rounded px-2 py-1 text-right font-mono tabular-nums ${tokens.inputSurface}`}
                     />
                   </label>
-                  <label className="flex cursor-pointer items-center gap-1.5">
+                  <label className="hc-check-row flex cursor-pointer items-center gap-1.5 hover:text-white">
                     <input
                       type="checkbox"
                       checked={config.fatiguePauseEnabled}
@@ -806,7 +853,7 @@ export function ControlStudioView({
                       }
                       className="h-3.5 w-3.5 accent-cyan-400"
                     />
-                    <span>Short pauses</span>
+                    <span>Micro-breaks</span>
                   </label>
                 </div>
               )}
@@ -814,23 +861,32 @@ export function ControlStudioView({
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="font-mono text-zinc-400 tabular-nums" data-testid="click-wait-readout">
                   {config.dutyCyclePct === 0
-                    ? `Tap: instant · Wait: ${formatDurationUs(timing.waitUs)}`
-                    : `Hold: ${formatDurationUs(timing.clickUs)} · Wait: ${formatDurationUs(timing.waitUs)}`}
+                    ? `Instant tap · Wait ${formatDurationUs(timing.waitUs)}`
+                    : `Hold ${formatDurationUs(timing.clickUs)} · Wait ${formatDurationUs(timing.waitUs)}`}
                 </span>
                 {config.targetCps > 500 && (
-                  <span className="text-amber-400">Above 500 CPS may lag older games</span>
+                  <span className="text-amber-400">
+                    Over 500 CPS can overwhelm older game engines.
+                  </span>
                 )}
               </div>
             </div>
           )}
         </div>
 
-        {/* Mouse & Spot */}
-        <div className="rounded-xl border border-zinc-800 bg-[#111114] p-6 lg:col-span-6 space-y-4">
-          <div className="flex items-center justify-between border-b border-zinc-800/80 pb-3">
-            <h2 className="font-display text-base font-semibold text-white">Mouse &amp; Spot</h2>
+        {/* Card 3: Mouse & Spot */}
+        <div className={`${tokens.cardSurface} p-6 sm:p-7 lg:col-span-6 space-y-5`}>
+          <div className={`flex flex-wrap items-start justify-between gap-3 border-b pb-4 ${tokens.sectionDivider}`}>
+            <div className="space-y-1">
+              <h2 className="font-display text-[17px] font-semibold tracking-[-0.015em] text-white">
+                Mouse &amp; Spot
+              </h2>
+              <p className="text-xs leading-relaxed text-zinc-400">
+                Pick which button fires and whether it follows your cursor or pinned points.
+              </p>
+            </div>
             <div
-              className="grid grid-cols-4 gap-1 rounded-md border border-zinc-800 bg-[#09090b] p-0.5"
+              className={`grid grid-cols-4 gap-1 rounded-md p-0.5 shrink-0 ${tokens.wellSurface}`}
               role="group"
               aria-label="Click type"
             >
@@ -844,10 +900,8 @@ export function ControlStudioView({
                       clickType: ct,
                     }))
                   }
-                  className={`rounded px-2.5 py-1 text-xs font-medium capitalize transition-colors whitespace-nowrap ${
-                    config.clickType === ct
-                      ? 'bg-cyan-400 text-zinc-950'
-                      : 'text-zinc-400 hover:text-white'
+                  className={`hc-btn rounded px-2.5 py-1 text-xs font-medium capitalize whitespace-nowrap ${
+                    config.clickType === ct ? tokens.activeSegment : tokens.inactiveSegment
                   }`}
                 >
                   {ct === 'hold' ? 'Hold' : ct}
@@ -860,6 +914,7 @@ export function ControlStudioView({
             <div className="flex justify-center sm:col-span-5">
               <InteractiveMousePainter
                 selectedButton={config.button}
+                theme={theme}
                 onSelectButton={(btn) =>
                   onChange((prev) => ({
                     ...prev,
@@ -871,7 +926,9 @@ export function ControlStudioView({
 
             <div className="space-y-4 sm:col-span-7">
               <div>
-                <p className="text-xs font-medium text-zinc-400">Button</p>
+                <p className="text-[11px] font-medium tracking-[0.02em] text-zinc-400">
+                  Mouse button
+                </p>
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {buttonChoices.map((choice) => {
                     const active = config.button === choice.id;
@@ -885,10 +942,10 @@ export function ControlStudioView({
                             button: choice.id,
                           }))
                         }
-                        className={`rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                        className={`hc-btn rounded-md border px-3 py-1.5 text-xs font-semibold whitespace-nowrap ${
                           active
-                            ? 'border-cyan-400 bg-cyan-400 text-zinc-950'
-                            : 'border-zinc-800 bg-[#09090b] text-zinc-300 hover:border-zinc-700 hover:text-white'
+                            ? `border-cyan-400 ${tokens.activeSegment}`
+                            : `${tokens.inputSurface} text-zinc-300 hover:border-zinc-600 hover:text-white`
                         }`}
                       >
                         {choice.label}
@@ -898,11 +955,13 @@ export function ControlStudioView({
                 </div>
               </div>
 
-              <div className="space-y-2.5 border-t border-zinc-800/80 pt-3">
-                <p className="text-xs font-medium text-zinc-400">Where to click</p>
+              <div className={`space-y-2.5 border-t pt-3.5 ${tokens.sectionDivider}`}>
+                <p className="text-[11px] font-medium tracking-[0.02em] text-zinc-400">
+                  Target location
+                </p>
                 <div className="flex flex-wrap items-center gap-2">
                   <div
-                    className="grid flex-1 grid-cols-3 gap-1 rounded-lg border border-zinc-800 bg-[#09090b] p-1"
+                    className={`grid flex-1 grid-cols-3 gap-1 rounded-lg p-1 ${tokens.wellSurface}`}
                     role="group"
                     aria-label="Click location"
                   >
@@ -916,10 +975,10 @@ export function ControlStudioView({
                             positionMode: pm,
                           }))
                         }
-                        className={`rounded-md px-2 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                        className={`hc-btn rounded-md px-2 py-1.5 text-xs font-medium whitespace-nowrap ${
                           config.positionMode === pm
-                            ? 'bg-zinc-800 text-cyan-300'
-                            : 'text-zinc-400 hover:text-white'
+                            ? activePresetClass
+                            : tokens.inactiveSegment
                         }`}
                       >
                         {pm === 'cursor' ? 'Cursor' : pm === 'fixed' ? 'Fixed' : 'Multi'}
@@ -932,16 +991,16 @@ export function ControlStudioView({
                       ref={pickBtnRef}
                       type="button"
                       onClick={() => setIsPickingCoord((v) => !v)}
-                      className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                      className={`hc-btn inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium whitespace-nowrap shrink-0 ${
                         isPickingCoord
-                          ? 'border-cyan-400 bg-cyan-950/40 text-cyan-300'
-                          : 'border-zinc-800 bg-[#09090b] text-zinc-300 hover:border-zinc-700 hover:text-white'
+                          ? 'border-cyan-400 bg-cyan-950/40 text-cyan-300 shadow-[0_0_16px_rgba(34,211,238,0.18)]'
+                          : tokens.subtleButton
                       }`}
                     >
                       <Crosshair className="h-3.5 w-3.5 text-cyan-400" aria-hidden="true" />
                       <span>
                         {isPickingCoord
-                          ? 'Click screen...'
+                          ? 'Click anywhere...'
                           : config.positionMode === 'sequence'
                             ? '+ Pick Spot'
                             : 'Pick Spot'}
@@ -950,9 +1009,17 @@ export function ControlStudioView({
                   )}
                 </div>
 
+                <p className="text-xs leading-relaxed text-zinc-500">
+                  {config.positionMode === 'cursor'
+                    ? 'Clicks wherever your pointer rests on screen.'
+                    : config.positionMode === 'fixed'
+                      ? 'Locks every click onto the exact coordinates below.'
+                      : 'Steps cleanly through your pinned spots in order.'}
+                </p>
+
                 {config.positionMode === 'fixed' && (
                   <div className="grid grid-cols-2 gap-2">
-                    <label className="flex items-center gap-2 rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-1.5 font-mono text-xs text-zinc-400">
+                    <label className={`flex items-center gap-2 rounded-lg px-3 py-1.5 font-mono text-xs text-zinc-400 ${tokens.inputSurface}`}>
                       <span>X</span>
                       <input
                         type="number"
@@ -967,7 +1034,7 @@ export function ControlStudioView({
                         className="w-full bg-transparent text-right tabular-nums text-white focus:outline-none"
                       />
                     </label>
-                    <label className="flex items-center gap-2 rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-1.5 font-mono text-xs text-zinc-400">
+                    <label className={`flex items-center gap-2 rounded-lg px-3 py-1.5 font-mono text-xs text-zinc-400 ${tokens.inputSurface}`}>
                       <span>Y</span>
                       <input
                         type="number"
@@ -989,7 +1056,8 @@ export function ControlStudioView({
                   <div className="space-y-2">
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-mono text-cyan-400 tabular-nums">
-                        {(config.waypoints ?? []).length} spots
+                        {(config.waypoints ?? []).length}{' '}
+                        {(config.waypoints ?? []).length === 1 ? 'spot' : 'spots'}
                       </span>
                       {(config.waypoints ?? []).length > 0 && (
                         <button
@@ -1000,14 +1068,14 @@ export function ControlStudioView({
                               waypoints: [],
                             }))
                           }
-                          className="text-zinc-400 hover:text-white"
+                          className="text-zinc-400 transition-colors hover:text-white"
                         >
                           Clear
                         </button>
                       )}
                     </div>
                     {(config.waypoints ?? []).length > 0 && (
-                      <div className="divide-y divide-zinc-800/70 rounded-lg border border-zinc-800 bg-[#09090b]">
+                      <div className={`divide-y rounded-lg ${tokens.wellSurface} ${tokens.isGlass ? 'divide-white/[0.06]' : 'divide-zinc-800/70'}`}>
                         {(config.waypoints ?? []).map((wp, idx) => (
                           <div
                             key={`${wp.x}-${wp.y}-${idx}`}
@@ -1025,7 +1093,7 @@ export function ControlStudioView({
                                   waypoints: (prev.waypoints ?? []).filter((_, i) => i !== idx),
                                 }))
                               }
-                              className="text-zinc-500 hover:text-rose-400"
+                              className="text-zinc-500 transition-colors hover:text-rose-400"
                             >
                               ×
                             </button>
@@ -1038,7 +1106,7 @@ export function ControlStudioView({
 
                 {config.positionMode !== 'cursor' && (
                   <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-300">
-                    <label className="flex cursor-pointer items-center gap-2">
+                    <label className="hc-check-row flex cursor-pointer items-center gap-2 hover:text-white">
                       <input
                         type="checkbox"
                         checked={config.tweenMoveEnabled}
@@ -1050,7 +1118,7 @@ export function ControlStudioView({
                         }
                         className="h-3.5 w-3.5 accent-cyan-400"
                       />
-                      <span>Smooth glide</span>
+                      <span>Glide smoothly between points</span>
                     </label>
                     <label className="flex items-center gap-1.5">
                       <input
@@ -1069,14 +1137,14 @@ export function ControlStudioView({
                             ),
                           }))
                         }
-                        className="w-16 rounded border border-zinc-800 bg-[#09090b] px-2 py-1 text-right font-mono tabular-nums text-white disabled:opacity-40"
+                        className={`w-16 rounded px-2 py-1 text-right font-mono tabular-nums disabled:opacity-40 ${tokens.inputSurface}`}
                       />
                       <span className="text-zinc-400">ms</span>
                     </label>
                   </div>
                 )}
 
-                <label className="flex cursor-pointer items-center gap-2 text-xs text-zinc-300">
+                <label className="hc-check-row flex cursor-pointer items-center gap-2 text-xs text-zinc-300 hover:text-white">
                   <input
                     type="checkbox"
                     checked={config.mode === 'background_hwnd'}
@@ -1092,7 +1160,7 @@ export function ControlStudioView({
                     }
                     className="h-3.5 w-3.5 accent-cyan-400"
                   />
-                  <span>Click in background window</span>
+                  <span>Send clicks to a background window</span>
                 </label>
 
                 {config.mode === 'background_hwnd' && (
@@ -1107,7 +1175,7 @@ export function ControlStudioView({
                       }))
                     }
                     placeholder="Window title (e.g. Notepad)"
-                    className="w-full rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-1.5 font-mono text-xs text-white placeholder:text-zinc-500"
+                    className={`w-full rounded-lg px-3 py-1.5 font-mono text-xs ${tokens.inputSurface}`}
                   />
                 )}
               </div>
@@ -1115,16 +1183,21 @@ export function ControlStudioView({
           </div>
         </div>
 
-        {/* Limits, App Options & Live Pad */}
-        <div className="rounded-xl border border-zinc-800 bg-[#111114] p-6 lg:col-span-6 flex flex-col justify-between space-y-5">
+        {/* Card 4: Limits, App Habits & Live Test Pad */}
+        <div className={`${tokens.cardSurface} p-6 sm:p-7 lg:col-span-6 flex flex-col justify-between space-y-5`}>
           <div className="space-y-4">
-            <h2 className="border-b border-zinc-800/80 pb-3 font-display text-base font-semibold text-white">
-              Limits &amp; App
-            </h2>
+            <div className={`space-y-1 border-b pb-4 ${tokens.sectionDivider}`}>
+              <h2 className="font-display text-[17px] font-semibold tracking-[-0.015em] text-white">
+                Limits &amp; Window
+              </h2>
+              <p className="text-xs leading-relaxed text-zinc-400">
+                Cap long runs, set startup habits, and check your live click rhythm below.
+              </p>
+            </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2">
-                <label className="flex cursor-pointer items-center gap-2 text-sm text-zinc-200">
+                <label className="hc-check-row flex cursor-pointer items-center gap-2 text-sm text-zinc-200 hover:text-white">
                   <input
                     type="checkbox"
                     checked={config.clickLimitEnabled}
@@ -1136,7 +1209,7 @@ export function ControlStudioView({
                     }
                     className="h-4 w-4 accent-cyan-400"
                   />
-                  <span>Stop after</span>
+                  <span>Stop automatically after</span>
                 </label>
                 <input
                   type="number"
@@ -1151,7 +1224,7 @@ export function ControlStudioView({
                       clickLimitCount: Math.max(1, Number(e.target.value) || 1),
                     }))
                   }
-                  className="w-24 rounded-lg border border-zinc-800 bg-[#09090b] px-2.5 py-1 text-right font-mono text-xs tabular-nums text-white disabled:opacity-40"
+                  className={`w-24 rounded-lg px-2.5 py-1 text-right font-mono text-xs tabular-nums disabled:opacity-40 ${tokens.inputSurface}`}
                 />
                 <span className="text-xs text-zinc-400">clicks</span>
               </div>
@@ -1172,14 +1245,14 @@ export function ControlStudioView({
                       startDelaySecs: Math.max(0, Math.min(60, Number(e.target.value) || 0)),
                     }))
                   }
-                  className="w-16 rounded-lg border border-zinc-800 bg-[#09090b] px-2.5 py-1 text-right font-mono text-xs tabular-nums text-white"
+                  className={`w-16 rounded-lg px-2.5 py-1 text-right font-mono text-xs tabular-nums ${tokens.inputSurface}`}
                 />
                 <span className="text-xs text-zinc-400">s</span>
               </div>
             </div>
 
-            <div className="flex flex-wrap gap-x-6 gap-y-2 border-t border-zinc-800/80 pt-4 text-xs text-zinc-200">
-              <label className="flex cursor-pointer items-center gap-2">
+            <div className={`flex flex-wrap gap-x-6 gap-y-2.5 border-t pt-4 text-xs text-zinc-200 ${tokens.sectionDivider}`}>
+              <label className="hc-check-row flex cursor-pointer items-center gap-2 hover:text-white">
                 <input
                   type="checkbox"
                   checked={config.alwaysOnTop}
@@ -1191,10 +1264,10 @@ export function ControlStudioView({
                   }
                   className="h-4 w-4 accent-cyan-400 shrink-0"
                 />
-                <span>Keep on top</span>
+                <span>Float above other windows</span>
               </label>
 
-              <label className="flex cursor-pointer items-center gap-2">
+              <label className="hc-check-row flex cursor-pointer items-center gap-2 hover:text-white">
                 <input
                   type="checkbox"
                   checked={config.runOnStartup}
@@ -1206,10 +1279,10 @@ export function ControlStudioView({
                   }
                   className="h-4 w-4 accent-cyan-400 shrink-0"
                 />
-                <span>Start with Windows</span>
+                <span>Launch with Windows</span>
               </label>
 
-              <label className="flex cursor-pointer items-center gap-2">
+              <label className="hc-check-row flex cursor-pointer items-center gap-2 hover:text-white">
                 <input
                   type="checkbox"
                   checked={config.minimizeToTray}
@@ -1221,14 +1294,19 @@ export function ControlStudioView({
                   }
                   className="h-4 w-4 accent-cyan-400 shrink-0"
                 />
-                <span>Close (X) hides to tray</span>
+                <span>Hide to tray on close</span>
               </label>
             </div>
           </div>
 
-          <div className="border-t border-zinc-800/80 pt-4">
+          <div className={`border-t pt-4 ${tokens.sectionDivider}`}>
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-zinc-400">Live Test Pad</span>
+              <div>
+                <span className="text-xs font-semibold text-zinc-200">Live Test Pad</span>
+                <p className="mt-0.5 text-xs text-zinc-500">
+                  Tap the button or hit Test Clicker above to measure your pace.
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => {
@@ -1236,19 +1314,19 @@ export function ControlStudioView({
                   setTestClicks(0);
                   setTestTimestamps([]);
                 }}
-                className="inline-flex items-center gap-1 text-xs text-zinc-400 hover:text-white"
+                className="hc-btn inline-flex items-center gap-1 text-xs text-zinc-400 hover:text-white shrink-0"
               >
                 <RotateCcw className="h-3 w-3" aria-hidden="true" />
                 <span>Reset</span>
               </button>
             </div>
 
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-4">
+            <div className="mt-3.5 flex flex-wrap items-center justify-between gap-4">
               <button
                 type="button"
                 data-testid="studio-click-pad"
                 onClick={handleManualArenaClick}
-                className="inline-flex items-center gap-2 rounded-lg border border-zinc-700 bg-[#09090b] px-4 py-2.5 text-xs font-medium text-white transition-colors hover:border-cyan-400 active:bg-cyan-950/30"
+                className={`hc-btn inline-flex items-center gap-2 rounded-lg px-4 py-2.5 text-xs font-medium text-white active:bg-cyan-950/40 ${tokens.inputSurface} hover:border-cyan-400/70`}
               >
                 <Crosshair className="h-4 w-4 text-cyan-400" aria-hidden="true" />
                 <span>Click Here to Test</span>
@@ -1256,13 +1334,13 @@ export function ControlStudioView({
 
               <div className="flex items-center gap-6 font-mono text-xs tabular-nums">
                 <div>
-                  <p className="text-zinc-500">Speed</p>
+                  <p className="text-zinc-500">Measured Pace</p>
                   <p className="text-base font-semibold text-cyan-400">
                     {config.clickType === 'hold' && testRunning ? 'HOLDING' : `${liveBrowserCps} CPS`}
                   </p>
                 </div>
                 <div>
-                  <p className="text-zinc-500">Clicks</p>
+                  <p className="text-zinc-500">Total Clicks</p>
                   <p className="text-base font-semibold text-white">
                     {testClicks}
                     {config.clickLimitEnabled ? ` / ${config.clickLimitCount}` : ''}
@@ -1276,6 +1354,7 @@ export function ControlStudioView({
 
       <ChooseAppsModal
         isOpen={isChooseAppsOpen}
+        theme={theme}
         selectedApps={config.selectedApps}
         onToggleApp={handleToggleApp}
         onClose={() => setIsChooseAppsOpen(false)}

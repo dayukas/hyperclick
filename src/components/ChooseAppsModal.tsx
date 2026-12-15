@@ -1,9 +1,11 @@
 import { memo, useState } from 'react';
 import { Plus, X } from 'lucide-react';
+import { getThemeTokens, type StudioTheme } from '../core/theme';
 import { OPEN_WINDOWS_CATALOG } from '../core/types';
 
 interface ChooseAppsModalProps {
   isOpen: boolean;
+  theme: StudioTheme;
   selectedApps: string[];
   onToggleApp: (appTitle: string) => void;
   onClose: () => void;
@@ -11,11 +13,13 @@ interface ChooseAppsModalProps {
 
 export const ChooseAppsModal = memo(function ChooseAppsModal({
   isOpen,
+  theme,
   selectedApps,
   onToggleApp,
   onClose,
 }: ChooseAppsModalProps) {
   const [customApp, setCustomApp] = useState('');
+  const tokens = getThemeTokens(theme);
 
   if (!isOpen) return null;
 
@@ -30,40 +34,44 @@ export const ChooseAppsModal = memo(function ChooseAppsModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-xs"
+      className={`fixed inset-0 z-50 flex items-center justify-center p-4 ${tokens.modalOverlay}`}
       role="dialog"
       aria-modal="true"
       aria-labelledby="choose-apps-title"
     >
-      <div className="w-full max-w-lg rounded-xl border border-zinc-800 bg-[#111114] p-6 text-slate-100 shadow-2xl">
-        <div className="flex items-center justify-between gap-4 border-b border-zinc-800 pb-4">
+      <div className={`w-full max-w-lg rounded-2xl p-6 ${tokens.modalPanel}`}>
+        <div className={`flex items-center justify-between gap-4 border-b pb-4 ${tokens.sectionDivider}`}>
           <div>
-            <h2 id="choose-apps-title" className="font-display text-lg font-semibold text-white">
-              Choose Apps
+            <h2 id="choose-apps-title" className="font-display text-lg font-semibold tracking-tight text-white">
+              Allowed Windows
             </h2>
-            <p className="mt-0.5 text-xs text-zinc-400">
-              Only click when one of the selected windows is in focus.
+            <p className="mt-1 text-xs leading-relaxed text-zinc-400">
+              Clicks will only fire when one of these windows has focus.
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close Choose Apps dialog"
-            className="rounded-lg p-2 text-zinc-400 hover:bg-zinc-900 hover:text-white"
+            className="hc-btn rounded-lg p-2 text-zinc-400 hover:bg-white/[0.06] hover:text-white"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
-        <div className="mt-3 max-h-64 divide-y divide-zinc-800/70 overflow-y-auto pr-1">
+        <div className={`mt-3 max-h-64 divide-y overflow-y-auto pr-1 ${tokens.isGlass ? 'divide-white/[0.06]' : 'divide-zinc-800/70'}`}>
           {OPEN_WINDOWS_CATALOG.map((win) => {
             const label = `${win.title} (${win.processName})`;
             const checked = selectedApps.includes(label);
             return (
               <label
                 key={win.hwnd}
-                className={`flex cursor-pointer items-center justify-between gap-3 px-2 py-2.5 text-sm transition-colors ${
-                  checked ? 'text-white' : 'text-zinc-300 hover:bg-zinc-900/50'
+                className={`hc-check-row flex cursor-pointer items-center justify-between gap-3 rounded-lg px-2.5 py-2.5 text-sm transition-colors ${
+                  checked
+                    ? 'text-white'
+                    : tokens.isGlass
+                      ? 'text-zinc-300 hover:bg-white/[0.04]'
+                      : 'text-zinc-300 hover:bg-zinc-900/50'
                 }`}
               >
                 <div className="flex items-center gap-3 min-w-0">
@@ -83,7 +91,7 @@ export const ChooseAppsModal = memo(function ChooseAppsModal({
           })}
         </div>
 
-        <div className="mt-4 flex gap-2 border-t border-zinc-800 pt-4">
+        <div className={`mt-4 flex gap-2 border-t pt-4 ${tokens.sectionDivider}`}>
           <input
             type="text"
             aria-label="Add custom window title or process"
@@ -96,12 +104,12 @@ export const ChooseAppsModal = memo(function ChooseAppsModal({
               }
             }}
             placeholder="Custom window title or exe (e.g. Terraria.exe)"
-            className="flex-1 rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2 text-sm text-white placeholder:text-zinc-500 focus-visible:outline-2 focus-visible:outline-cyan-400"
+            className={`flex-1 rounded-lg px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-cyan-400 ${tokens.inputSurface}`}
           />
           <button
             type="button"
             onClick={handleAddCustom}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-medium text-white hover:bg-zinc-800 whitespace-nowrap shrink-0"
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium whitespace-nowrap shrink-0 ${tokens.subtleButton}`}
           >
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Add</span>
@@ -110,12 +118,12 @@ export const ChooseAppsModal = memo(function ChooseAppsModal({
 
         <div className="mt-5 flex items-center justify-between gap-4">
           <span className="font-mono text-xs text-zinc-400 tabular-nums">
-            {selectedApps.length} {selectedApps.length === 1 ? 'app' : 'apps'} selected
+            {selectedApps.length} {selectedApps.length === 1 ? 'window' : 'windows'} allowed
           </span>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg bg-cyan-400 px-4 py-2 text-sm font-semibold text-zinc-950 hover:bg-cyan-300 whitespace-nowrap shrink-0"
+            className={`rounded-lg px-4 py-2 text-sm font-semibold whitespace-nowrap shrink-0 ${tokens.primaryButton}`}
           >
             Done
           </button>

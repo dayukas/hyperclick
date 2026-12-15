@@ -4,6 +4,12 @@ import { RustCrateView } from './components/RustCrateView';
 import { TopNav, type WorkbenchTab } from './components/TopNav';
 import { UpdateLocalAppModal } from './components/UpdateLocalAppModal';
 import {
+  getThemeTokens,
+  loadInitialTheme,
+  THEME_STORAGE_KEY,
+  type StudioTheme,
+} from './core/theme';
+import {
   DEFAULT_HYPERCLICK_CONFIG,
   PRESET_PROFILES,
   type HyperClickConfig,
@@ -25,11 +31,25 @@ function loadInitialConfig(): HyperClickConfig {
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<WorkbenchTab>('studio');
-  const [config, setConfig] = useState<HyperClickConfig>(loadInitialConfig);
+  const [theme, setTheme] = useState<StudioTheme>(loadInitialTheme);
+  const [config, setConfig] = useState<HyperClickConfig>(() => ({
+    ...loadInitialConfig(),
+    uiTheme: loadInitialTheme(),
+  }));
   const [selectedRustFile, setSelectedRustFile] = useState<string>('src/ui.rs');
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [isUpdateModalOpen, setIsUpdateModalOpen] = useState<boolean>(false);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
+
+  const tokens = getThemeTokens(theme);
+
+  const handleChangeTheme = (nextTheme: StudioTheme) => {
+    setTheme(nextTheme);
+    setConfig((prev) => ({
+      ...prev,
+      uiTheme: nextTheme,
+    }));
+  };
 
   useEffect(() => {
     try {
@@ -38,6 +58,14 @@ export default function App() {
       // Ignore storage quota errors in restricted sandboxes
     }
   }, [config]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // Ignore storage quota errors in restricted sandboxes
+    }
+  }, [theme]);
 
   const handleApplyPreset = (presetKey: string) => {
     const preset = PRESET_PROFILES[presetKey];
@@ -53,7 +81,7 @@ export default function App() {
     setExportNotice(null);
     try {
       await downloadRustCrateZip(config);
-      setExportNotice('Exported hyperclick-rs.zip with your current Rust settings.');
+      setExportNotice('Exported hyperclick-rs.zip with your active Rust settings.');
       window.setTimeout(() => setExportNotice(null), 4000);
     } catch {
       setExportNotice('Unable to bundle ZIP archive in this browser.');
@@ -63,9 +91,13 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#09090b] text-slate-100 flex flex-col">
+    <div
+      data-studio-theme={theme}
+      className={`min-h-screen flex flex-col transition-colors duration-200 ${tokens.pageShell}`}
+    >
       <TopNav
         activeTab={activeTab}
+        theme={theme}
         onSelectTab={setActiveTab}
         onDownloadCrate={handleDownloadCrate}
         onOpenUpdateModal={() => setIsUpdateModalOpen(true)}
@@ -75,7 +107,7 @@ export default function App() {
       {exportNotice && (
         <div
           role="status"
-          className="border-b border-emerald-900 bg-emerald-950/60 px-6 py-2.5 text-center text-xs font-medium text-emerald-300"
+          className="border-b border-emerald-900/80 bg-emerald-950/60 px-6 py-2.5 text-center text-xs font-medium text-emerald-300 backdrop-blur-md"
         >
           {exportNotice}
         </div>
@@ -85,6 +117,8 @@ export default function App() {
         {activeTab === 'studio' && (
           <ControlStudioView
             config={config}
+            theme={theme}
+            onChangeTheme={handleChangeTheme}
             onChange={setConfig}
             onApplyPreset={handleApplyPreset}
           />
@@ -93,19 +127,21 @@ export default function App() {
         {activeTab === 'crate' && (
           <RustCrateView
             config={config}
+            theme={theme}
+            onChangeTheme={handleChangeTheme}
             selectedFilePath={selectedRustFile}
             onSelectFilePath={setSelectedRustFile}
           />
         )}
       </main>
 
-      <footer className="border-t border-zinc-900 bg-black">
+      <footer className={tokens.footerShell}>
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-4 text-xs text-zinc-500 sm:px-6">
-          <span>HyperClick</span>
+          <span>HyperClick · Precision Desktop Input Workbench</span>
           <button
             type="button"
             onClick={() => setActiveTab(activeTab === 'studio' ? 'crate' : 'studio')}
-            className="text-zinc-400 hover:text-white underline-offset-4 hover:underline"
+            className="text-zinc-400 transition-colors hover:text-white underline-offset-4 hover:underline"
           >
             {activeTab === 'studio' ? 'Inspect Rust Source' : 'Back to Clicker Studio'}
           </button>
@@ -114,6 +150,7 @@ export default function App() {
 
       <UpdateLocalAppModal
         isOpen={isUpdateModalOpen}
+        theme={theme}
         config={config}
         onChangeGithubRepo={(repo) =>
           setConfig((prev) => ({

@@ -109,6 +109,7 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
   assert.ok(toml.includes('tween_move_enabled = true'));
   assert.ok(toml.includes('tween_duration_ms = 110'));
   assert.ok(toml.includes('github_repo = ""'));
+  assert.ok(toml.includes('ui_theme = "frosted"'));
 
   const configRs = files.find((f) => f.path === 'src/config.rs')!.content;
   assert.ok(configRs.includes('pub struct AtomicEngineConfig'));
@@ -145,10 +146,12 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
     escFailsafe: true,
     alwaysOnTop: true,
     soundFeedback: false,
+    uiTheme: 'normal',
   }).find((f) => f.path === 'src/config.rs')!.content;
   assert.ok(tripleConfigRs.includes('ClickType::Triple'));
   assert.ok(tripleConfigRs.includes('esc_failsafe: true'));
   assert.ok(tripleConfigRs.includes('always_on_top: true'));
+  assert.ok(tripleConfigRs.includes('ui_theme: UiTheme::Normal'));
 
   const engineRs = files.find((f) => f.path === 'src/engine.rs')!.content;
   assert.ok(engineRs.includes('Arc<AtomicEngineConfig>'));
@@ -274,6 +277,10 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
   assert.ok(uiRs.includes('"Smooth glide"'));
   assert.ok(uiRs.includes('uipi_blocked'));
   assert.ok(uiRs.includes('START'));
+  assert.ok(uiRs.includes('draw_frosted_backdrop'));
+  assert.ok(uiRs.includes('draw_studio_card'));
+  assert.ok(uiRs.includes('"Frosted"'));
+  assert.ok(uiRs.includes('"Normal"'));
 
   const injectorRs = files.find((f) => f.path === 'src/injector.rs')!.content;
   assert.ok(injectorRs.includes('send_atomic_batch'));

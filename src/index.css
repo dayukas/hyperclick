@@ -5,13 +5,14 @@
     --font-display: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
     --font-sans: 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
     color-scheme: dark;
   }
 
   html,
   body {
     font-family: var(--font-sans);
-    background-color: #000000;
+    background-color: #07090e;
     color: #f8fafc;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -19,6 +20,7 @@
 
   h1, h2, h3, .font-display {
     font-family: var(--font-display);
+    text-wrap: balance;
   }
 
   code, pre, .font-mono {
@@ -28,4 +30,165 @@
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+/* Frosted glass ambient backdrop canvas */
+.hc-canvas-glass {
+  position: relative;
+  background-color: #06080e;
+  background-image:
+    radial-gradient(ellipse 72% 52% at 14% 8%, rgba(34, 211, 238, 0.13), transparent 62%),
+    radial-gradient(ellipse 62% 48% at 86% 16%, rgba(59, 130, 246, 0.11), transparent 60%),
+    radial-gradient(ellipse 68% 55% at 50% 96%, rgba(14, 116, 144, 0.12), transparent 65%);
+}
+
+/* Studio card architecture + smooth hover micro-animations */
+.hc-card {
+  border-radius: 1rem;
+  transition:
+    transform 200ms var(--ease-spring),
+    border-color 200ms var(--ease-spring),
+    box-shadow 200ms var(--ease-spring),
+    background-color 200ms var(--ease-spring);
+}
+
+.hc-card-glass {
+  background: linear-gradient(
+    155deg,
+    rgba(27, 31, 44, 0.66) 0%,
+    rgba(13, 15, 22, 0.54) 100%
+  );
+  backdrop-filter: blur(24px) saturate(145%);
+  -webkit-backdrop-filter: blur(24px) saturate(145%);
+  border: 1px solid rgba(255, 255, 255, 0.095);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.015),
+    0 20px 44px -22px rgba(0, 0, 0, 0.78);
+}
+
+.hc-card-glass:hover {
+  transform: translateY(-2px);
+  border-color: rgba(34, 211, 238, 0.25);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.17),
+    inset 0 0 0 1px rgba(34, 211, 238, 0.06),
+    0 24px 52px -20px rgba(8, 145, 178, 0.22),
+    0 18px 36px -18px rgba(0, 0, 0, 0.8);
+}
+
+.hc-card-normal {
+  background-color: #111114;
+  border: 1px solid #27272a;
+}
+
+.hc-card-normal:hover {
+  transform: translateY(-1px);
+  border-color: #3f3f46;
+}
+
+/* Modal frosted surface */
+.hc-modal-glass {
+  background: linear-gradient(
+    160deg,
+    rgba(24, 27, 38, 0.86) 0%,
+    rgba(12, 14, 20, 0.82) 100%
+  );
+  backdrop-filter: blur(28px) saturate(150%);
+  -webkit-backdrop-filter: blur(28px) saturate(150%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 28px 68px -18px rgba(0, 0, 0, 0.88);
+}
+
+/* Interactive buttons & inputs */
+.hc-btn {
+  transition:
+    transform 160ms var(--ease-spring),
+    background-color 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease,
+    box-shadow 160ms var(--ease-spring);
+}
+
+.hc-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.hc-btn:active:not(:disabled) {
+  transform: translateY(0) scale(0.985);
+}
+
+.hc-input {
+  transition:
+    border-color 160ms ease,
+    background-color 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.hc-check-row {
+  transition: color 150ms ease, opacity 150ms ease;
+}
+
+.hc-check-row input[type='checkbox'] {
+  transition: transform 150ms var(--ease-spring);
+}
+
+.hc-check-row:hover input[type='checkbox'] {
+  transform: scale(1.08);
+}
+
+/* Clean custom range input polish */
+input[type='range'].hc-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.1);
+  outline: none;
+  cursor: pointer;
+}
+
+input[type='range'].hc-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 16px;
+  width: 16px;
+  border-radius: 9999px;
+  background: #22d3ee;
+  border: 2px solid #09090b;
+  box-shadow: 0 0 0 1px rgba(34, 211, 238, 0.4), 0 4px 10px rgba(0, 0, 0, 0.45);
+  transition: transform 150ms var(--ease-spring), box-shadow 150ms ease;
+}
+
+input[type='range'].hc-slider:hover::-webkit-slider-thumb {
+  transform: scale(1.12);
+  box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.25), 0 4px 12px rgba(0, 0, 0, 0.55);
+}
+
+input[type='range'].hc-slider::-moz-range-thumb {
+  height: 16px;
+  width: 16px;
+  border-radius: 9999px;
+  background: #22d3ee;
+  border: 2px solid #09090b;
+  box-shadow: 0 0 0 1px rgba(34, 211, 238, 0.4), 0 4px 10px rgba(0, 0, 0, 0.45);
+  transition: transform 150ms var(--ease-spring), box-shadow 150ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hc-card,
+  .hc-btn,
+  .hc-input,
+  .hc-check-row input[type='checkbox'],
+  input[type='range'].hc-slider::-webkit-slider-thumb,
+  input[type='range'].hc-slider::-moz-range-thumb {
+    transition: none;
+  }
+
+  .hc-card:hover,
+  .hc-btn:hover:not(:disabled),
+  .hc-btn:active:not(:disabled) {
+    transform: none;
+  }
 }

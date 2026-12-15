@@ -1,6 +1,7 @@
 import { memo, useMemo, useState } from 'react';
 import { Check, Copy, FolderSync, Terminal, X } from 'lucide-react';
 import { generateRustCrate } from '../core/rustGenerator';
+import { getThemeTokens, type StudioTheme } from '../core/theme';
 import type { HyperClickConfig } from '../core/types';
 import { generatePowerShellUpdateScript, planFolderSyncFiles } from '../utils/updater';
 
@@ -33,6 +34,7 @@ type DirectoryPickerWindow = Window & {
 
 interface UpdateLocalAppModalProps {
   isOpen: boolean;
+  theme: StudioTheme;
   config: HyperClickConfig;
   onChangeGithubRepo: (repo: string) => void;
   onClose: () => void;
@@ -54,6 +56,7 @@ async function resolveTargetDir(
 
 export const UpdateLocalAppModal = memo(function UpdateLocalAppModal({
   isOpen,
+  theme,
   config,
   onChangeGithubRepo,
   onClose,
@@ -67,6 +70,7 @@ export const UpdateLocalAppModal = memo(function UpdateLocalAppModal({
   } | null>(null);
   const [copiedPs, setCopiedPs] = useState(false);
 
+  const tokens = getThemeTokens(theme);
   const files = useMemo(() => generateRustCrate(config), [config]);
   const psScript = useMemo(
     () =>
@@ -213,35 +217,35 @@ export const UpdateLocalAppModal = memo(function UpdateLocalAppModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-xs"
+      className={`fixed inset-0 z-50 flex items-center justify-center p-4 ${tokens.modalOverlay}`}
       role="dialog"
       aria-modal="true"
       aria-labelledby="update-local-title"
     >
-      <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-xl border border-zinc-800 bg-[#111114] p-6 text-slate-100 shadow-2xl">
-        <div className="flex items-start justify-between gap-4 border-b border-zinc-800 pb-4">
+      <div className={`max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl p-6 ${tokens.modalPanel}`}>
+        <div className={`flex items-start justify-between gap-4 border-b pb-4 ${tokens.sectionDivider}`}>
           <div>
-            <h2 id="update-local-title" className="font-display text-lg font-semibold text-white">
+            <h2 id="update-local-title" className="font-display text-lg font-semibold tracking-tight text-white">
               Update Local App
             </h2>
-            <p className="mt-1 text-xs text-zinc-400">
-              Sync changed files to your local <code className="font-mono text-zinc-200">hyperclick/</code> folder while preserving{' '}
-              <code className="font-mono text-zinc-200">target/</code> for fast builds.
+            <p className="mt-1 text-xs leading-relaxed text-zinc-400">
+              Sync changed files to your local <code className="font-mono text-zinc-200">hyperclick/</code> folder while keeping{' '}
+              <code className="font-mono text-zinc-200">target/</code> intact for fast rebuilds.
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close update dialog"
-            className="rounded-lg p-2 text-zinc-400 hover:bg-zinc-900 hover:text-white"
+            className="hc-btn rounded-lg p-2 text-zinc-400 hover:bg-white/[0.06] hover:text-white"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
-        <div className="divide-y divide-zinc-800/80">
+        <div className={`divide-y ${tokens.isGlass ? 'divide-white/[0.07]' : 'divide-zinc-800/80'}`}>
           <div className="flex flex-wrap gap-x-6 gap-y-2 py-4 text-xs text-zinc-200">
-            <label className="flex cursor-pointer items-center gap-2">
+            <label className="hc-check-row flex cursor-pointer items-center gap-2">
               <input
                 type="checkbox"
                 checked={overwriteConfig}
@@ -251,7 +255,7 @@ export const UpdateLocalAppModal = memo(function UpdateLocalAppModal({
               <span>Overwrite hyperclick.toml with Studio settings</span>
             </label>
 
-            <label className="flex cursor-pointer items-center gap-2">
+            <label className="hc-check-row flex cursor-pointer items-center gap-2">
               <input
                 type="checkbox"
                 checked={autoLaunchAfterBuild}
@@ -274,7 +278,7 @@ export const UpdateLocalAppModal = memo(function UpdateLocalAppModal({
                 type="button"
                 onClick={handleSyncFolder}
                 disabled={syncing}
-                className="inline-flex items-center gap-2 rounded-lg bg-cyan-400 px-3.5 py-2 text-xs font-semibold text-zinc-950 hover:bg-cyan-300 disabled:opacity-60 whitespace-nowrap shrink-0"
+                className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold disabled:opacity-60 whitespace-nowrap shrink-0 ${tokens.primaryButton}`}
               >
                 <FolderSync className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{syncing ? 'Syncing...' : 'Pick Folder & Update'}</span>
@@ -292,8 +296,8 @@ export const UpdateLocalAppModal = memo(function UpdateLocalAppModal({
                 role="status"
                 className={`rounded-lg border px-3 py-2 text-xs ${
                   syncStatus.kind === 'success'
-                    ? 'border-emerald-800 bg-emerald-950/50 text-emerald-300'
-                    : 'border-rose-800 bg-rose-950/50 text-rose-300'
+                    ? 'border-emerald-800/80 bg-emerald-950/50 text-emerald-300'
+                    : 'border-rose-800/80 bg-rose-950/50 text-rose-300'
                 }`}
               >
                 {syncStatus.text}
@@ -305,7 +309,7 @@ export const UpdateLocalAppModal = memo(function UpdateLocalAppModal({
             <div>
               <p className="text-sm font-semibold text-white">PowerShell Updater</p>
               <p className="text-xs text-zinc-400">
-                Stops <code className="font-mono text-zinc-300">hyperclick.exe</code>, updates files, runs{' '}
+                Stops <code className="font-mono text-zinc-300">hyperclick.exe</code>, writes updates, runs{' '}
                 <code className="font-mono text-zinc-300">cargo build --release</code>, and relaunches.
               </p>
             </div>
@@ -314,7 +318,7 @@ export const UpdateLocalAppModal = memo(function UpdateLocalAppModal({
               <button
                 type="button"
                 onClick={handleCopyPowerShell}
-                className="inline-flex items-center gap-2 rounded-lg border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-zinc-800 whitespace-nowrap shrink-0"
+                className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 ${tokens.subtleButton}`}
               >
                 {copiedPs ? (
                   <>
@@ -332,7 +336,7 @@ export const UpdateLocalAppModal = memo(function UpdateLocalAppModal({
               <button
                 type="button"
                 onClick={handleDownloadPs1}
-                className="inline-flex items-center gap-2 rounded-lg border border-zinc-800 bg-[#09090b] px-3.5 py-2 text-xs font-medium text-zinc-300 hover:border-zinc-700 hover:text-white whitespace-nowrap shrink-0"
+                className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-medium whitespace-nowrap shrink-0 ${tokens.subtleButton}`}
               >
                 <Terminal className="h-3.5 w-3.5 text-cyan-400" aria-hidden="true" />
                 <span>Save update-hyperclick.ps1</span>
@@ -359,17 +363,17 @@ export const UpdateLocalAppModal = memo(function UpdateLocalAppModal({
                 value={config.githubRepo}
                 onChange={(e) => onChangeGithubRepo(e.target.value)}
                 placeholder="dayukas/hyperclick"
-                className="w-full rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2 font-mono text-xs text-white placeholder:text-zinc-600 focus:border-cyan-500 focus:outline-none"
+                className={`w-full rounded-lg px-3 py-2 font-mono text-xs ${tokens.inputSurface}`}
               />
             </div>
           </div>
         </div>
 
-        <div className="flex items-center justify-end border-t border-zinc-800 pt-4">
+        <div className={`flex items-center justify-end border-t pt-4 ${tokens.sectionDivider}`}>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-zinc-700 bg-zinc-900 px-4 py-1.5 text-xs font-medium text-white hover:bg-zinc-800 whitespace-nowrap shrink-0"
+            className={`rounded-lg px-4 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 ${tokens.subtleButton}`}
           >
             Done
           </button>

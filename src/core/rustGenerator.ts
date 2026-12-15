@@ -189,6 +189,7 @@ function renderConfigRs(baseConfigRs: string, config: HyperClickConfig): string 
             source_dir: "${escapeTomlString(config.sourceDir)}".to_string(),
             github_repo: "${escapeTomlString(config.githubRepo)}".to_string(),
             auto_check_updates: true,
+            ui_theme: ${config.uiTheme === 'normal' ? 'UiTheme::Normal' : 'UiTheme::Frosted'},
         }
     }
 }`;
@@ -260,6 +261,7 @@ minimize_to_tray = ${config.minimizeToTray}
 source_dir = "${escapeTomlString(config.sourceDir)}"
 github_repo = "${escapeTomlString(config.githubRepo)}"
 auto_check_updates = true
+ui_theme = "${config.uiTheme === 'normal' ? 'normal' : 'frosted'}"
 `;
 }
 
@@ -313,7 +315,7 @@ export function generateRustCrate(config: HyperClickConfig): RustCrateFile[] {
     {
       path: 'src/ui.rs',
       language: 'rust',
-      summary: 'Pure-black glow egui UI with subfolder Git Pull & Rebuild and on-demand self_update',
+      summary: 'Frosted glass & Normal glow egui UI with hover animations, Git Pull & Rebuild, and self_update',
       content: uiRs,
     },
     {

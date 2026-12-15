@@ -117,6 +117,19 @@ pub enum TriggerMode {
     Hold,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UiTheme {
+    Frosted,
+    Normal,
+}
+
+impl Default for UiTheme {
+    fn default() -> Self {
+        Self::Frosted
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HyperClickConfig {
@@ -165,6 +178,7 @@ pub struct HyperClickConfig {
     pub source_dir: String,
     pub github_repo: String,
     pub auto_check_updates: bool,
+    pub ui_theme: UiTheme,
 }
 
 impl Default for HyperClickConfig {
@@ -215,6 +229,7 @@ impl Default for HyperClickConfig {
             source_dir: "".to_string(),
             github_repo: "".to_string(),
             auto_check_updates: true,
+            ui_theme: UiTheme::Frosted,
         }
     }
 }
@@ -522,6 +537,7 @@ pub struct AtomicEngineConfig {
     pub humanize_spread_pct: AtomicU8,
     pub spatial_jitter_px: AtomicU8,
     pub fatigue_pause_enabled: AtomicBool,
+    #[allow(dead_code)]
     pub anti_freeze_queue_limit: AtomicU32,
     pub batch_size: AtomicU32,
     pub window_filter_enabled: AtomicBool,
