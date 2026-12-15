@@ -295,7 +295,7 @@ export function generateRustCrate(config: HyperClickConfig): RustCrateFile[] {
     {
       path: 'Cargo.toml',
       language: 'toml',
-      summary: 'v0.8.2 · Glow eframe + tray-icon + self_update 0.42 (zip/deflate) + windows 0.58',
+      summary: 'v0.8.3 · Glow eframe + tray-icon + self_update 0.42 (zip/deflate) + windows 0.58',
       content: cargoToml,
     },
     {

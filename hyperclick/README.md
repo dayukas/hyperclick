@@ -20,4 +20,4 @@ cargo build --release
 
 ## Zero-ZIP Updates (Git Pull or GitHub Releases)
 1. **Git Repo (`git pull` + rebuild)**: Click **Updates → Git Pull & Rebuild** inside HyperClick (finds parent git repo root for `git pull --ff-only`, prepends `w64devkit` + Rust GNU if installed, and runs `cargo build --release` inside `hyperclick/`).
-2. **GitHub Releases (`self_update`)**: Push a version tag (`git tag v0.8.2 && git push --tags`). The root `.github/workflows/release.yml` builds `hyperclick.exe` automatically; users click **Updates → Check for Updates** (on-demand only, zero background network traffic).
+2. **GitHub Releases (`self_update`)**: Push a version tag (`git tag v0.8.3 && git push --tags`). The root `.github/workflows/release.yml` builds `hyperclick.exe` automatically; users click **Updates → Check for Updates** (on-demand only, zero background network traffic).

@@ -51,7 +51,7 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
 
   const cargo = files.find((f) => f.path === 'Cargo.toml')!.content;
   assert.ok(!cargo.includes('sentry'));
-  assert.ok(cargo.includes('version = "0.8.2"'));
+  assert.ok(cargo.includes('version = "0.8.3"'));
   assert.ok(
     cargo.includes(
       'self_update = { version = "0.42", features = ["archive-zip", "compression-zip-deflate"] }'
