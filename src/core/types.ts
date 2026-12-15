@@ -1,5 +1,5 @@
 export type ClickButton = 'left' | 'right' | 'middle' | 'x1' | 'x2';
-export type ClickType = 'single' | 'double' | 'hold';
+export type ClickType = 'single' | 'double' | 'triple' | 'hold';
 export type ClickMode = 'target_cps' | 'max_antifreeze' | 'background_hwnd';
 export type PositionMode = 'cursor' | 'fixed' | 'sequence';
 export type TriggerMode = 'toggle' | 'hold';
@@ -13,6 +13,8 @@ export interface HyperClickConfig {
   profileName: string;
   mode: ClickMode;
   targetCps: number;
+  intervalMode: boolean;
+  intervalMs: number;
   unlimitedAntiFreeze: boolean;
   dutyCyclePct: number;
   button: ClickButton;
@@ -20,6 +22,8 @@ export interface HyperClickConfig {
   positionMode: PositionMode;
   fixedX: number;
   fixedY: number;
+  tweenMoveEnabled: boolean;
+  tweenDurationMs: number;
   waypoints: ClickWaypoint[];
   triggerMode: TriggerMode;
   hotkey: string;
@@ -42,6 +46,9 @@ export interface HyperClickConfig {
   targetHwndTitle: string;
   clickLimitEnabled: boolean;
   clickLimitCount: number;
+  timeLimitEnabled: boolean;
+  timeLimitSecs: number;
+  startDelaySecs: number;
   runOnStartup: boolean;
   minimizeToTray: boolean;
   sourceDir: string;
@@ -53,6 +60,8 @@ export const DEFAULT_HYPERCLICK_CONFIG: HyperClickConfig = {
   profileName: 'Ultra 1,000 CPS',
   mode: 'target_cps',
   targetCps: 1000,
+  intervalMode: false,
+  intervalMs: 5000,
   unlimitedAntiFreeze: false,
   dutyCyclePct: 0,
   button: 'left',
@@ -60,6 +69,8 @@ export const DEFAULT_HYPERCLICK_CONFIG: HyperClickConfig = {
   positionMode: 'cursor',
   fixedX: 960,
   fixedY: 540,
+  tweenMoveEnabled: false,
+  tweenDurationMs: 80,
   waypoints: [],
   triggerMode: 'hold',
   hotkey: 'XBUTTON2',
@@ -82,6 +93,9 @@ export const DEFAULT_HYPERCLICK_CONFIG: HyperClickConfig = {
   targetHwndTitle: 'Notepad',
   clickLimitEnabled: false,
   clickLimitCount: 5000,
+  timeLimitEnabled: false,
+  timeLimitSecs: 60,
+  startDelaySecs: 0,
   runOnStartup: false,
   minimizeToTray: false,
   sourceDir: '',
@@ -94,6 +108,7 @@ export const PRESET_PROFILES: Record<string, Partial<HyperClickConfig>> = {
     profileName: 'Fast 100 CPS',
     mode: 'target_cps',
     targetCps: 100,
+    intervalMode: false,
     unlimitedAntiFreeze: false,
     dutyCyclePct: 0,
     button: 'left',
@@ -113,6 +128,7 @@ export const PRESET_PROFILES: Record<string, Partial<HyperClickConfig>> = {
     profileName: 'Ultra 1,000 CPS',
     mode: 'target_cps',
     targetCps: 1000,
+    intervalMode: false,
     unlimitedAntiFreeze: false,
     dutyCyclePct: 0,
     button: 'left',
@@ -129,9 +145,10 @@ export const PRESET_PROFILES: Record<string, Partial<HyperClickConfig>> = {
     batchSize: 32,
   },
   max_antifreeze: {
-    profileName: 'Max Batch',
+    profileName: 'Max Speed',
     mode: 'max_antifreeze',
     targetCps: 5000,
+    intervalMode: false,
     unlimitedAntiFreeze: true,
     dutyCyclePct: 0,
     button: 'left',
@@ -145,16 +162,19 @@ export const PRESET_PROFILES: Record<string, Partial<HyperClickConfig>> = {
     spatialJitterPx: 0,
     fatiguePauseEnabled: false,
     antiFreezeQueueLimit: 32,
-    batchSize: 64,
+    batchSize: 32,
   },
   humanized_20: {
-    profileName: 'Humanized 20 CPS',
+    profileName: 'Games 20 CPS',
     mode: 'target_cps',
     targetCps: 20,
+    intervalMode: false,
     unlimitedAntiFreeze: false,
     dutyCyclePct: 35,
     button: 'left',
     clickType: 'single',
+    tweenMoveEnabled: true,
+    tweenDurationMs: 80,
     triggerMode: 'hold',
     hotkey: 'LBUTTON',
     hotkeyVkHex: '0x01',
@@ -164,6 +184,26 @@ export const PRESET_PROFILES: Record<string, Partial<HyperClickConfig>> = {
     spatialJitterPx: 2,
     fatiguePauseEnabled: true,
     antiFreezeQueueLimit: 12,
+    batchSize: 1,
+  },
+  slow_5s: {
+    profileName: 'AFK Every 5s',
+    mode: 'target_cps',
+    intervalMode: true,
+    intervalMs: 5000,
+    unlimitedAntiFreeze: false,
+    dutyCyclePct: 5,
+    button: 'left',
+    clickType: 'single',
+    triggerMode: 'toggle',
+    hotkey: 'F6',
+    hotkeyVkHex: '0x75',
+    gaussianJitterEnabled: false,
+    jitterStdDevUs: 0,
+    humanizeSpreadPct: 0,
+    spatialJitterPx: 0,
+    fatiguePauseEnabled: false,
+    antiFreezeQueueLimit: 8,
     batchSize: 1,
   },
 };

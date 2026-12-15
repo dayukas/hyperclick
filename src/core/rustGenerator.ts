@@ -23,6 +23,8 @@ function toRustClickTypeVariant(clickType: HyperClickConfig['clickType']): strin
   switch (clickType) {
     case 'double':
       return 'ClickType::Double';
+    case 'triple':
+      return 'ClickType::Triple';
     case 'hold':
       return 'ClickType::Hold';
     default:
@@ -145,6 +147,8 @@ function renderConfigRs(baseConfigRs: string, config: HyperClickConfig): string 
             profile_name: "${escapeTomlString(config.profileName)}".to_string(),
             mode: ${toRustClickModeVariant(config.mode)},
             target_cps: ${config.targetCps},
+            interval_mode: ${config.intervalMode ?? false},
+            interval_ms: ${Math.max(50, Math.min(3600000, Math.round(config.intervalMs ?? 5000)))},
             unlimited_anti_freeze: ${config.unlimitedAntiFreeze},
             duty_cycle_pct: ${config.dutyCyclePct},
             button: ${toRustClickButtonVariant(config.button)},
@@ -152,6 +156,8 @@ function renderConfigRs(baseConfigRs: string, config: HyperClickConfig): string 
             position_mode: ${toRustPositionModeVariant(config.positionMode)},
             fixed_x: ${config.fixedX},
             fixed_y: ${config.fixedY},
+            tween_move_enabled: ${config.tweenMoveEnabled ?? false},
+            tween_duration_ms: ${Math.max(15, Math.min(400, Math.round(config.tweenDurationMs ?? 80)))},
             waypoints: vec![${waypointsRust}],
             trigger_mode: ${toRustTriggerModeVariant(config.triggerMode)},
             hotkey_label: "${escapeTomlString(config.hotkey)}".to_string(),
@@ -175,10 +181,14 @@ function renderConfigRs(baseConfigRs: string, config: HyperClickConfig): string 
             target_hwnd_title: "${escapeTomlString(config.targetHwndTitle)}".to_string(),
             click_limit_enabled: ${config.clickLimitEnabled},
             click_limit_count: ${config.clickLimitCount},
+            time_limit_enabled: ${config.timeLimitEnabled},
+            time_limit_secs: ${config.timeLimitSecs},
+            start_delay_secs: ${Math.max(0, Math.min(60, Math.round(config.startDelaySecs ?? 0)))},
             run_on_startup: ${config.runOnStartup},
             minimize_to_tray: ${config.minimizeToTray},
             source_dir: "${escapeTomlString(config.sourceDir)}".to_string(),
             github_repo: "${escapeTomlString(config.githubRepo)}".to_string(),
+            auto_check_updates: true,
         }
     }
 }`;
@@ -208,6 +218,8 @@ function renderHyperclickToml(config: HyperClickConfig): string {
 profile_name = "${escapeTomlString(config.profileName)}"
 mode = "${config.mode}"
 target_cps = ${config.targetCps}
+interval_mode = ${config.intervalMode ?? false}
+interval_ms = ${Math.max(50, Math.min(3600000, Math.round(config.intervalMs ?? 5000)))}
 unlimited_anti_freeze = ${config.unlimitedAntiFreeze}
 duty_cycle_pct = ${config.dutyCyclePct}
 button = "${config.button}"
@@ -215,6 +227,8 @@ click_type = "${config.clickType}"
 position_mode = "${config.positionMode}"
 fixed_x = ${config.fixedX}
 fixed_y = ${config.fixedY}
+tween_move_enabled = ${config.tweenMoveEnabled ?? false}
+tween_duration_ms = ${Math.max(15, Math.min(400, Math.round(config.tweenDurationMs ?? 80)))}
 waypoints = [${waypointsToml}]
 trigger_mode = "${config.triggerMode}"
 hotkey_label = "${escapeTomlString(config.hotkey)}"
@@ -238,10 +252,14 @@ selected_apps = [${selectedAppsToml}]
 target_hwnd_title = "${escapeTomlString(config.targetHwndTitle)}"
 click_limit_enabled = ${config.clickLimitEnabled}
 click_limit_count = ${config.clickLimitCount}
+time_limit_enabled = ${config.timeLimitEnabled}
+time_limit_secs = ${config.timeLimitSecs}
+start_delay_secs = ${Math.max(0, Math.min(60, Math.round(config.startDelaySecs ?? 0)))}
 run_on_startup = ${config.runOnStartup}
 minimize_to_tray = ${config.minimizeToTray}
 source_dir = "${escapeTomlString(config.sourceDir)}"
 github_repo = "${escapeTomlString(config.githubRepo)}"
+auto_check_updates = true
 `;
 }
 

@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::Media::{timeBeginPeriod, timeEndPeriod};
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
@@ -7,13 +8,13 @@ use windows::Win32::System::SystemInformation::{
 };
 use windows::Win32::System::Threading::{
     CreateWaitableTimerExW, GetCurrentProcess, GetCurrentThread, ProcessPowerThrottling,
-    SetPriorityClass, SetProcessInformation, SetProcessWorkingSetSize, SetThreadAffinityMask,
-    SetThreadInformation, SetThreadPriority, SetThreadPriorityBoost, SetWaitableTimer,
-    SwitchToThread, ThreadPowerThrottling, WaitForSingleObject,
-    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, HIGH_PRIORITY_CLASS, INFINITE,
-    PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION, PROCESS_POWER_THROTTLING_STATE,
+    SetPriorityClass, SetProcessInformation, SetThreadIdealProcessor, SetThreadInformation,
+    SetThreadPriority, SetThreadPriorityBoost, SetWaitableTimer, ThreadPowerThrottling,
+    WaitForSingleObject, ABOVE_NORMAL_PRIORITY_CLASS, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+    INFINITE, PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION, PROCESS_POWER_THROTTLING_STATE,
     THREAD_POWER_THROTTLING_EXECUTION_SPEED, THREAD_POWER_THROTTLING_STATE,
-    THREAD_PRIORITY_TIME_CRITICAL, TIMER_ALL_ACCESS,
+    THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_HIGHEST, THREAD_PRIORITY_TIME_CRITICAL,
+    TIMER_ALL_ACCESS,
 };
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
@@ -117,8 +118,53 @@ fn load_ntdll() -> Option<&'static NtdllTimerApi> {
         .as_ref()
 }
 
-const AVRT_PRIORITY_HIGH: i32 = 1;
-const AVRT_PRIORITY_CRITICAL: i32 = 2;
+const AVRT_PRIORITY_NORMAL: i32 = 0;
+
+static ACTIVE_PRECISION_REFS: AtomicUsize = AtomicUsize::new(0);
+
+/// Scopes 0.5ms kernel timer precision strictly to active clicking sessions so
+/// idle/desktop performance, power draw, and DWM responsiveness stay unaffected.
+pub struct ActivePrecisionGuard {
+    engaged: bool,
+}
+
+impl ActivePrecisionGuard {
+    pub fn new() -> Self {
+        Self { engaged: false }
+    }
+
+    pub fn set_active(&mut self, active: bool) {
+        if active == self.engaged {
+            return;
+        }
+        self.engaged = active;
+        if active {
+            if ACTIVE_PRECISION_REFS.fetch_add(1, Ordering::AcqRel) == 0 {
+                unsafe {
+                    let _ = timeBeginPeriod(1);
+                    if let Some(nt) = load_ntdll() {
+                        let mut actual_res: u32 = 0;
+                        let _ = (nt.set_timer_res)(5000, 1, &mut actual_res);
+                    }
+                }
+            }
+        } else if ACTIVE_PRECISION_REFS.fetch_sub(1, Ordering::AcqRel) == 1 {
+            unsafe {
+                if let Some(nt) = load_ntdll() {
+                    let mut actual_res: u32 = 0;
+                    let _ = (nt.set_timer_res)(5000, 0, &mut actual_res);
+                }
+                let _ = timeEndPeriod(1);
+            }
+        }
+    }
+}
+
+impl Drop for ActivePrecisionGuard {
+    fn drop(&mut self) {
+        self.set_active(false);
+    }
+}
 
 pub struct ThreadLatencyGuard {
     mmcss_handle: isize,
@@ -141,9 +187,8 @@ pub fn init_process_precision() {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let proc = GetCurrentProcess();
-        let _ = SetPriorityClass(proc, HIGH_PRIORITY_CLASS);
-        // Pin minimum 32 MB / max 128 MB working set so Windows avoids paging out the engine thread
-        let _ = SetProcessWorkingSetSize(proc, 32 * 1024 * 1024, 128 * 1024 * 1024);
+        // ABOVE_NORMAL keeps clicking crisp without ever starving DWM, games, or input drivers
+        let _ = SetPriorityClass(proc, ABOVE_NORMAL_PRIORITY_CLASS);
 
         let state = PROCESS_POWER_THROTTLING_STATE {
             Version: 1,
@@ -156,31 +201,26 @@ pub fn init_process_precision() {
             (&state as *const PROCESS_POWER_THROTTLING_STATE).cast(),
             std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
         );
-
-        // Request maximum 0.5 ms kernel timer resolution (5000 x 100ns units)
-        if let Some(nt) = load_ntdll() {
-            let mut actual_res: u32 = 0;
-            let _ = (nt.set_timer_res)(5000, 1, &mut actual_res);
-        }
     }
 }
 
-/// Discovers the best Performance Core (highest EfficiencyClass, preferring non-CPU-0 to avoid DPCs).
-fn find_best_p_core_mask() -> usize {
-    unsafe {
+/// Discovers and caches the preferred P-core index (preferring non-CPU-0 to avoid DPC/interrupt contention).
+fn find_best_p_core_index() -> u32 {
+    static BEST_CORE: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *BEST_CORE.get_or_init(|| unsafe {
         let mut needed: u32 = 0;
         let _ = GetLogicalProcessorInformationEx(RelationProcessorCore, None, &mut needed);
         if needed == 0 {
-            return 1;
+            return 0;
         }
         let mut buf = vec![0u8; needed as usize];
         let ptr = buf.as_mut_ptr().cast::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>();
         if GetLogicalProcessorInformationEx(RelationProcessorCore, Some(ptr), &mut needed).is_err() {
-            return 1;
+            return 0;
         }
 
         let mut best_eff: u8 = 0;
-        let mut best_mask: usize = 1;
+        let mut best_idx: u32 = 0;
         let mut offset = 0usize;
         while offset < needed as usize {
             let info = &*buf.as_ptr().add(offset).cast::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>();
@@ -191,14 +231,14 @@ fn find_best_p_core_mask() -> usize {
                     if raw_mask != 0 {
                         let non_zero_mask = raw_mask & !1usize;
                         let chosen = if non_zero_mask != 0 {
-                            non_zero_mask & non_zero_mask.wrapping_neg()
+                            non_zero_mask.trailing_zeros()
                         } else {
-                            raw_mask & raw_mask.wrapping_neg()
+                            raw_mask.trailing_zeros()
                         };
                         let eff = proc_info.EfficiencyClass;
-                        if eff > best_eff || (eff == best_eff && (best_mask == 1 && chosen != 1)) {
+                        if eff > best_eff || (eff == best_eff && best_idx == 0 && chosen != 0) {
                             best_eff = eff;
-                            best_mask = chosen;
+                            best_idx = chosen;
                         }
                     }
                 }
@@ -208,8 +248,8 @@ fn find_best_p_core_mask() -> usize {
             }
             offset += info.Size as usize;
         }
-        best_mask
-    }
+        best_idx
+    })
 }
 
 #[inline]
@@ -227,21 +267,21 @@ unsafe fn disable_thread_eco_qos(thread: HANDLE) {
     );
 }
 
-fn optimize_thread_with_mmcss(avrt_priority: i32) -> ThreadLatencyGuard {
+pub fn optimize_engine_thread() -> ThreadLatencyGuard {
     unsafe {
         let thread = GetCurrentThread();
         disable_thread_eco_qos(thread);
-        let _ = SetThreadPriority(thread, THREAD_PRIORITY_TIME_CRITICAL);
+        let _ = SetThreadPriority(thread, THREAD_PRIORITY_HIGHEST);
         let _ = SetThreadPriorityBoost(thread, true);
-        let p_core_mask = find_best_p_core_mask();
-        let _ = SetThreadAffinityMask(thread, p_core_mask);
+        let ideal_cpu = find_best_p_core_index();
+        let _ = SetThreadIdealProcessor(thread, ideal_cpu);
 
         let (mmcss_handle, revert_fn) = if let Some(avrt) = load_avrt() {
             let task_name: [u16; 6] = [b'G' as u16, b'a' as u16, b'm' as u16, b'e' as u16, b's' as u16, 0];
             let mut task_index: u32 = 0;
             let handle = (avrt.set_chars)(task_name.as_ptr(), &mut task_index);
             if handle != 0 {
-                let _ = (avrt.set_prio)(handle, avrt_priority);
+                let _ = (avrt.set_prio)(handle, AVRT_PRIORITY_NORMAL);
             }
             (handle, Some(avrt.revert))
         } else {
@@ -254,29 +294,28 @@ fn optimize_thread_with_mmcss(avrt_priority: i32) -> ThreadLatencyGuard {
     }
 }
 
-pub fn optimize_engine_thread() -> ThreadLatencyGuard {
-    optimize_thread_with_mmcss(AVRT_PRIORITY_HIGH)
-}
-
+/// High-throughput Unlimited burst worker runs at ABOVE_NORMAL without MMCSS critical starvation
+/// so physical mouse input, DWM, and Esc/Stop hotkeys remain instantaneous under full burst load.
 pub fn optimize_unlimited_thread() -> ThreadLatencyGuard {
-    optimize_thread_with_mmcss(AVRT_PRIORITY_CRITICAL)
+    unsafe {
+        let thread = GetCurrentThread();
+        disable_thread_eco_qos(thread);
+        let _ = SetThreadPriority(thread, THREAD_PRIORITY_ABOVE_NORMAL);
+        let ideal_cpu = find_best_p_core_index();
+        let _ = SetThreadIdealProcessor(thread, ideal_cpu);
+        ThreadLatencyGuard {
+            mmcss_handle: 0,
+            revert_fn: None,
+        }
+    }
 }
 
 pub fn optimize_hook_thread() {
     unsafe {
         let thread = GetCurrentThread();
         disable_thread_eco_qos(thread);
+        // Hook/hotkey listener sleeps nearly 100% of the time and must preempt burst loops on Esc/Stop
         let _ = SetThreadPriority(thread, THREAD_PRIORITY_TIME_CRITICAL);
-    }
-}
-
-#[allow(dead_code)]
-#[inline(always)]
-pub fn cooperative_yield() {
-    unsafe {
-        if !SwitchToThread().as_bool() {
-            std::thread::yield_now();
-        }
     }
 }
 
@@ -289,7 +328,7 @@ pub fn qpc_now() -> i64 {
     counter
 }
 
-/// Hardware QPC + 0.5 ms NtDelayExecution / High-Res WaitableTimer hybrid spin-tail timer.
+/// Hardware QPC + NtDelayExecution / High-Res WaitableTimer hybrid timer with low-CPU spin tail.
 pub struct QpcHybridTimer {
     handle: Option<HANDLE>,
     nt_delay: Option<NtDelayExecutionFn>,
@@ -303,7 +342,6 @@ impl QpcHybridTimer {
         let mut freq: i64 = 10_000_000;
         unsafe {
             let _ = QueryPerformanceFrequency(&mut freq);
-            timeBeginPeriod(1);
         }
         let handle = unsafe {
             CreateWaitableTimerExW(
@@ -316,9 +354,9 @@ impl QpcHybridTimer {
         };
         let nt_delay = load_ntdll().map(|api| api.delay_exec);
         let safe_freq = freq.max(1);
-        // Sleep via NtDelayExecution / WaitableTimer only for waits > 1.5 ms; spin-tail covers the final 850 us
-        let sleep_threshold_ticks = ((safe_freq as i128 * 1_500) / 1_000_000).max(1) as i64;
-        let spin_ticks = ((safe_freq as i128 * 850) / 1_000_000).max(1) as i64;
+        // Sleep for waits > 650 us and reserve CPU spin solely for the final 180 us window
+        let sleep_threshold_ticks = ((safe_freq as i128 * 650) / 1_000_000).max(1) as i64;
+        let spin_ticks = ((safe_freq as i128 * 180) / 1_000_000).max(1) as i64;
         Self {
             handle,
             nt_delay,
@@ -334,8 +372,39 @@ impl QpcHybridTimer {
     }
 
     #[inline(always)]
+    pub fn ticks_to_us(&self, ticks: i64) -> u64 {
+        if ticks <= 0 {
+            return 0;
+        }
+        ((ticks as i128 * 1_000_000) / self.freq as i128) as u64
+    }
+
+    #[inline(always)]
     pub fn ticks_to_secs(&self, ticks: i64) -> f64 {
         (ticks as f64) / (self.freq as f64)
+    }
+
+    #[inline(always)]
+    pub fn sleep_micros(&self, us: u64) {
+        if us == 0 {
+            return;
+        }
+        let due = -((us as i64) * 10);
+        if let Some(handle) = self.handle {
+            unsafe {
+                if SetWaitableTimer(handle, &due, 0, None, None, false).is_ok() {
+                    let _ = WaitForSingleObject(handle, INFINITE);
+                    return;
+                }
+            }
+        }
+        if let Some(delay_fn) = self.nt_delay {
+            unsafe {
+                let _ = delay_fn(0, &due);
+            }
+        } else {
+            std::thread::sleep(std::time::Duration::from_micros(us));
+        }
     }
 
     #[inline(always)]
@@ -357,15 +426,15 @@ impl QpcHybridTimer {
             let sleep_ticks = remaining - self.spin_ticks;
             let sleep_100ns = ((sleep_ticks as i128 * 10_000_000) / self.freq as i128).max(1) as i64;
             let due = -sleep_100ns;
-            if let Some(delay_fn) = self.nt_delay {
-                unsafe {
-                    let _ = delay_fn(0, &due);
-                }
-            } else if let Some(handle) = self.handle {
+            if let Some(handle) = self.handle {
                 unsafe {
                     if SetWaitableTimer(handle, &due, 0, None, None, false).is_ok() {
                         let _ = WaitForSingleObject(handle, INFINITE);
                     }
+                }
+            } else if let Some(delay_fn) = self.nt_delay {
+                unsafe {
+                    let _ = delay_fn(0, &due);
                 }
             } else if sleep_100ns > 15_000 {
                 std::thread::sleep(std::time::Duration::from_nanos((sleep_100ns as u64) * 100));
@@ -382,9 +451,6 @@ impl Drop for QpcHybridTimer {
             unsafe {
                 let _ = CloseHandle(handle);
             }
-        }
-        unsafe {
-            timeEndPeriod(1);
         }
     }
 }

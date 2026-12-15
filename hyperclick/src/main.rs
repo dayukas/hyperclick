@@ -35,10 +35,16 @@ fn main() -> eframe::Result<()> {
     let telemetry = Arc::new(EngineTelemetry::default());
     spawn_engine_thread(atomic_cfg.clone(), shutdown.clone(), telemetry.clone());
 
+    let icon_rgba = tray::build_app_icon_rgba(32, [34, 211, 238]);
     let native_options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_inner_size([520.0_f32, 680.0_f32])
-            .with_min_inner_size([480.0_f32, 560.0_f32])
+            .with_min_inner_size([480.0_f32, 580.0_f32])
+            .with_icon(eframe::egui::IconData {
+                rgba: icon_rgba,
+                width: 32,
+                height: 32,
+            })
             .with_resizable(true),
         ..Default::default()
     };

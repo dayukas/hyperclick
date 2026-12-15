@@ -1,5 +1,6 @@
 use crate::config::{TriggerMode, HYPERCLICK_EXTRA_INFO};
 use crate::timer::optimize_hook_thread;
+use eframe::egui;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::sync::OnceLock;
 use windows::Win32::Foundation::{CloseHandle, HINSTANCE, LPARAM, LRESULT, WPARAM};
@@ -44,6 +45,18 @@ struct HookShared {
 
 static HOOK_SHARED: OnceLock<HookShared> = OnceLock::new();
 static HOOK_THREAD_ID: AtomicU32 = AtomicU32::new(0);
+static UI_CTX: OnceLock<egui::Context> = OnceLock::new();
+
+pub fn register_ui_context(ctx: egui::Context) {
+    let _ = UI_CTX.set(ctx);
+}
+
+#[inline]
+fn request_ui_repaint() {
+    if let Some(ctx) = UI_CTX.get() {
+        ctx.request_repaint();
+    }
+}
 
 #[inline]
 fn monotonic_ms() -> u64 {
@@ -83,9 +96,10 @@ pub fn is_clicker_active() -> bool {
 
 pub fn set_clicker_active(value: bool) {
     if let Some(s) = HOOK_SHARED.get() {
-        s.active.0.store(value, Ordering::Release);
-        if value {
-            crate::engine::wake_unlimited_worker();
+        let prev = s.active.0.swap(value, Ordering::AcqRel);
+        if prev != value {
+            crate::engine::wake_workers();
+            request_ui_repaint();
         }
     }
 }
@@ -95,6 +109,7 @@ pub fn shutdown_hooks() {
     if let Some(s) = HOOK_SHARED.get() {
         s.running.store(false, Ordering::Release);
     }
+    crate::engine::wake_workers();
     let tid = HOOK_THREAD_ID.swap(0, Ordering::AcqRel);
     if tid != 0 {
         unsafe {
@@ -247,6 +262,7 @@ fn accept_captured_vk(s: &HookShared, vk: u32, is_mouse: bool) {
         s.hotkey_is_mouse.store(is_mouse, Ordering::Release);
         s.captured_ready.store(true, Ordering::Release);
         request_hook_sync();
+        request_ui_repaint();
     }
 }
 
@@ -346,7 +362,6 @@ pub fn spawn_hook_thread(
                 TIMER_ALL_ACCESS.0,
             )
             .ok();
-            let due_1ms: i64 = -10_000;
 
             while let Some(s) = HOOK_SHARED.get() {
                 if !s.running.load(Ordering::Acquire) {
@@ -357,8 +372,10 @@ pub fn spawn_hook_thread(
                 if s.esc_failsafe.load(Ordering::Acquire)
                     && !s.capturing_next.load(Ordering::Acquire)
                     && GetAsyncKeyState(0x1B) < 0
+                    && s.active.0.swap(false, Ordering::AcqRel)
                 {
-                    s.active.0.store(false, Ordering::Release);
+                    crate::engine::wake_workers();
+                    request_ui_repaint();
                 }
 
                 // 2. Capture any key or mouse button when hotkey listener is active
@@ -375,6 +392,7 @@ pub fn spawn_hook_thread(
                         s.capturing_next.store(false, Ordering::Release);
                         s.capture_armed.store(false, Ordering::Release);
                         request_hook_sync();
+                        request_ui_repaint();
                     } else {
                         for vk in 0x01u32..=0xFEu32 {
                             // Skip generic modifier VKs (0x10..=0x12) and reserved slots
@@ -398,13 +416,21 @@ pub fn spawn_hook_thread(
                     }
                 }
 
+                let wait_100ns: i64 = if s.capturing_next.load(Ordering::Relaxed) {
+                    -40_000 // 4 ms during hotkey capture
+                } else if s.active.0.load(Ordering::Relaxed) {
+                    -20_000 // 2 ms while clicking is active
+                } else {
+                    -250_000 // 25 ms idle (ultra-low background wakeups)
+                };
+
                 if let Some(h) = timer {
-                    if SetWaitableTimer(h, &due_1ms, 0, None, None, false).is_ok() {
+                    if SetWaitableTimer(h, &wait_100ns, 0, None, None, false).is_ok() {
                         let _ = WaitForSingleObject(h, INFINITE);
                         continue;
                     }
                 }
-                std::thread::sleep(std::time::Duration::from_millis(1));
+                std::thread::sleep(std::time::Duration::from_micros((-wait_100ns / 10) as u64));
             }
 
             if let Some(h) = timer {
@@ -423,17 +449,17 @@ fn handle_trigger_edge(s: &HookShared, is_down: bool) {
     }
 
     if s.trigger_mode_hold.load(Ordering::Acquire) {
-        s.active.0.store(is_down, Ordering::Release);
-        if is_down {
-            crate::engine::wake_unlimited_worker();
+        let prev = s.active.0.swap(is_down, Ordering::AcqRel);
+        if prev != is_down {
+            crate::engine::wake_workers();
+            request_ui_repaint();
         }
     } else if is_down {
         let prev = s.active.0.load(Ordering::Acquire);
         let next = !prev;
         s.active.0.store(next, Ordering::Release);
-        if next {
-            crate::engine::wake_unlimited_worker();
-        }
+        crate::engine::wake_workers();
+        request_ui_repaint();
     }
 }
 
@@ -451,6 +477,7 @@ unsafe extern "system" fn keyboard_hook_proc(
 
             if is_down && kb.vkCode == 0x1B && s.picking_coord.swap(false, Ordering::AcqRel) {
                 request_hook_sync();
+                request_ui_repaint();
                 return CallNextHookEx(None, code, wparam, lparam);
             }
 
@@ -458,8 +485,10 @@ unsafe extern "system" fn keyboard_hook_proc(
                 && kb.vkCode == 0x1B
                 && s.esc_failsafe.load(Ordering::Acquire)
                 && !s.capturing_next.load(Ordering::Acquire)
+                && s.active.0.swap(false, Ordering::AcqRel)
             {
-                s.active.0.store(false, Ordering::Release);
+                crate::engine::wake_workers();
+                request_ui_repaint();
             }
 
             if is_down && s.capturing_next.load(Ordering::Acquire) {
@@ -467,6 +496,7 @@ unsafe extern "system" fn keyboard_hook_proc(
                     s.capturing_next.store(false, Ordering::Release);
                     s.capture_armed.store(false, Ordering::Release);
                     request_hook_sync();
+                    request_ui_repaint();
                     return CallNextHookEx(None, code, wparam, lparam);
                 }
                 if s.capture_armed.load(Ordering::Acquire) && kb.vkCode != 0 {
@@ -519,6 +549,7 @@ unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPA
                         s.picked_y.store(ms.pt.y, Ordering::Release);
                         s.picked_ready.store(true, Ordering::Release);
                         request_hook_sync();
+                        request_ui_repaint();
                         return CallNextHookEx(None, code, wparam, lparam);
                     }
 

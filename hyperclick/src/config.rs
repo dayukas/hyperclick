@@ -71,6 +71,7 @@ pub enum ClickType {
     Single = 0,
     Double = 1,
     Hold = 2,
+    Triple = 3,
 }
 
 impl ClickType {
@@ -78,6 +79,7 @@ impl ClickType {
         match v {
             1 => Self::Double,
             2 => Self::Hold,
+            3 => Self::Triple,
             _ => Self::Single,
         }
     }
@@ -121,6 +123,8 @@ pub struct HyperClickConfig {
     pub profile_name: String,
     pub mode: ClickMode,
     pub target_cps: u32,
+    pub interval_mode: bool,
+    pub interval_ms: u64,
     pub unlimited_anti_freeze: bool,
     pub duty_cycle_pct: u8,
     pub button: ClickButton,
@@ -128,6 +132,8 @@ pub struct HyperClickConfig {
     pub position_mode: PositionMode,
     pub fixed_x: i32,
     pub fixed_y: i32,
+    pub tween_move_enabled: bool,
+    pub tween_duration_ms: u64,
     pub waypoints: Vec<ClickWaypoint>,
     pub trigger_mode: TriggerMode,
     pub hotkey_label: String,
@@ -151,10 +157,14 @@ pub struct HyperClickConfig {
     pub target_hwnd_title: String,
     pub click_limit_enabled: bool,
     pub click_limit_count: u64,
+    pub time_limit_enabled: bool,
+    pub time_limit_secs: u64,
+    pub start_delay_secs: u64,
     pub run_on_startup: bool,
     pub minimize_to_tray: bool,
     pub source_dir: String,
     pub github_repo: String,
+    pub auto_check_updates: bool,
 }
 
 impl Default for HyperClickConfig {
@@ -163,6 +173,8 @@ impl Default for HyperClickConfig {
             profile_name: "Ultra 1,000 CPS".to_string(),
             mode: ClickMode::TargetCps,
             target_cps: 1000,
+            interval_mode: false,
+            interval_ms: 5000,
             unlimited_anti_freeze: false,
             duty_cycle_pct: 0,
             button: ClickButton::Left,
@@ -170,6 +182,8 @@ impl Default for HyperClickConfig {
             position_mode: PositionMode::Cursor,
             fixed_x: 960,
             fixed_y: 540,
+            tween_move_enabled: false,
+            tween_duration_ms: 80,
             waypoints: vec![],
             trigger_mode: TriggerMode::Hold,
             hotkey_label: "XBUTTON2".to_string(),
@@ -193,10 +207,14 @@ impl Default for HyperClickConfig {
             target_hwnd_title: "Notepad".to_string(),
             click_limit_enabled: false,
             click_limit_count: 5000,
+            time_limit_enabled: false,
+            time_limit_secs: 60,
+            start_delay_secs: 0,
             run_on_startup: false,
             minimize_to_tray: false,
             source_dir: "".to_string(),
             github_repo: "".to_string(),
+            auto_check_updates: true,
         }
     }
 }
@@ -284,16 +302,17 @@ pub fn cleanup_old_update_binary() {
 }
 
 impl HyperClickConfig {
-    #[allow(dead_code)]
     pub fn apply_preset(&mut self, key: &str) {
         match key {
             "fast_100" => {
                 self.profile_name = "Fast 100 CPS".to_string();
                 self.mode = ClickMode::TargetCps;
                 self.target_cps = 100;
+                self.interval_mode = false;
                 self.unlimited_anti_freeze = false;
                 self.duty_cycle_pct = 0;
                 self.click_type = ClickType::Single;
+                self.tween_move_enabled = false;
                 self.gaussian_jitter_enabled = false;
                 self.jitter_std_dev_us = 0;
                 self.spatial_jitter_px = 0;
@@ -304,9 +323,11 @@ impl HyperClickConfig {
                 self.profile_name = "Ultra 1,000 CPS".to_string();
                 self.mode = ClickMode::TargetCps;
                 self.target_cps = 1000;
+                self.interval_mode = false;
                 self.unlimited_anti_freeze = false;
                 self.duty_cycle_pct = 0;
                 self.click_type = ClickType::Single;
+                self.tween_move_enabled = false;
                 self.gaussian_jitter_enabled = false;
                 self.jitter_std_dev_us = 120;
                 self.spatial_jitter_px = 0;
@@ -314,30 +335,50 @@ impl HyperClickConfig {
                 self.batch_size = 16;
             }
             "max_antifreeze" => {
-                self.profile_name = "Max Batch".to_string();
+                self.profile_name = "Max Speed".to_string();
                 self.mode = ClickMode::MaxAntiFreeze;
                 self.target_cps = 5000;
+                self.interval_mode = false;
                 self.unlimited_anti_freeze = true;
                 self.duty_cycle_pct = 0;
                 self.click_type = ClickType::Single;
+                self.tween_move_enabled = false;
                 self.gaussian_jitter_enabled = false;
                 self.jitter_std_dev_us = 0;
                 self.spatial_jitter_px = 0;
                 self.fatigue_pause_enabled = false;
-                self.batch_size = 64;
+                self.batch_size = 32;
             }
             "humanized_20" => {
-                self.profile_name = "Humanized 20 CPS".to_string();
+                self.profile_name = "Games 20 CPS".to_string();
                 self.mode = ClickMode::TargetCps;
                 self.target_cps = 20;
+                self.interval_mode = false;
                 self.unlimited_anti_freeze = false;
                 self.duty_cycle_pct = 35;
                 self.click_type = ClickType::Single;
+                self.tween_move_enabled = true;
+                self.tween_duration_ms = 80;
                 self.gaussian_jitter_enabled = true;
                 self.humanize_spread_pct = 24;
                 self.jitter_std_dev_us = 3200;
                 self.spatial_jitter_px = 2;
                 self.fatigue_pause_enabled = true;
+                self.batch_size = 1;
+            }
+            "slow_5s" => {
+                self.profile_name = "AFK Every 5s".to_string();
+                self.mode = ClickMode::TargetCps;
+                self.interval_mode = true;
+                self.interval_ms = 5000;
+                self.unlimited_anti_freeze = false;
+                self.duty_cycle_pct = 5;
+                self.click_type = ClickType::Single;
+                self.tween_move_enabled = false;
+                self.gaussian_jitter_enabled = false;
+                self.jitter_std_dev_us = 0;
+                self.spatial_jitter_px = 0;
+                self.fatigue_pause_enabled = false;
                 self.batch_size = 1;
             }
             _ => {}
@@ -354,6 +395,12 @@ impl HyperClickConfig {
         } else if cfg.unlimited_anti_freeze && cfg.mode == ClickMode::TargetCps {
             cfg.mode = ClickMode::MaxAntiFreeze;
         }
+        if cfg.unlimited_anti_freeze || cfg.mode == ClickMode::MaxAntiFreeze {
+            cfg.interval_mode = false;
+        }
+        cfg.interval_ms = cfg.interval_ms.clamp(50, 3_600_000);
+        cfg.tween_duration_ms = cfg.tween_duration_ms.clamp(15, 400);
+        cfg.start_delay_secs = cfg.start_delay_secs.min(60);
         cfg.duty_cycle_pct = cfg.duty_cycle_pct.min(100);
         cfg.humanize_spread_pct = cfg.humanize_spread_pct.min(75);
         cfg.spatial_jitter_px = cfg.spatial_jitter_px.min(6);
@@ -370,8 +417,10 @@ impl HyperClickConfig {
     }
 
     pub fn click_wait_us(&self) -> (f64, f64) {
-        compute_click_wait_us(
+        compute_cycle_wait_us(
             self.target_cps,
+            self.interval_mode,
+            self.interval_ms,
             self.duty_cycle_pct,
             self.unlimited_anti_freeze || self.mode == ClickMode::MaxAntiFreeze,
         )
@@ -384,12 +433,32 @@ pub fn compute_click_wait_us(
     duty_cycle_pct: u8,
     unlimited: bool,
 ) -> (f64, f64) {
+    compute_cycle_wait_us(target_cps, false, 5000, duty_cycle_pct, unlimited)
+}
+
+#[inline(always)]
+pub fn compute_cycle_wait_us(
+    target_cps: u32,
+    interval_mode: bool,
+    interval_ms: u64,
+    duty_cycle_pct: u8,
+    unlimited: bool,
+) -> (f64, f64) {
     if unlimited {
         return (0.0, 0.0);
     }
-    let period_us = 1_000_000.0 / (target_cps.max(1) as f64);
+    let period_us = if interval_mode {
+        (interval_ms.clamp(50, 3_600_000) as f64) * 1000.0
+    } else {
+        1_000_000.0 / (target_cps.max(1) as f64)
+    };
     let duty = (duty_cycle_pct.min(100) as f64) / 100.0;
-    let click_us = period_us * duty;
+    let raw_click_us = period_us * duty;
+    let click_us = if interval_mode {
+        raw_click_us.min(250_000.0)
+    } else {
+        raw_click_us
+    };
     let wait_us = period_us - click_us;
     (click_us, wait_us)
 }
@@ -437,7 +506,11 @@ pub struct AtomicEngineConfig {
     pub position_mode: AtomicU8,
     pub fixed_x: AtomicI32,
     pub fixed_y: AtomicI32,
+    pub tween_move_enabled: AtomicBool,
+    pub tween_duration_ms: AtomicU64,
     pub target_cps: AtomicU32,
+    pub interval_mode: AtomicBool,
+    pub interval_ms: AtomicU64,
     pub unlimited_anti_freeze: AtomicBool,
     pub duty_cycle_pct: AtomicU8,
     pub esc_failsafe: AtomicBool,
@@ -453,6 +526,9 @@ pub struct AtomicEngineConfig {
     pub window_filter_enabled: AtomicBool,
     pub click_limit_enabled: AtomicBool,
     pub click_limit_count: AtomicU64,
+    pub time_limit_enabled: AtomicBool,
+    pub time_limit_secs: AtomicU64,
+    pub start_delay_secs: AtomicU64,
     pub filter_version: AtomicU64,
     pub filter_strings: RwLock<(Vec<String>, String, String)>,
     pub waypoints_version: AtomicU64,
@@ -468,7 +544,11 @@ impl AtomicEngineConfig {
             position_mode: AtomicU8::new(cfg.position_mode as u8),
             fixed_x: AtomicI32::new(cfg.fixed_x),
             fixed_y: AtomicI32::new(cfg.fixed_y),
+            tween_move_enabled: AtomicBool::new(cfg.tween_move_enabled),
+            tween_duration_ms: AtomicU64::new(cfg.tween_duration_ms.clamp(15, 400)),
             target_cps: AtomicU32::new(cfg.target_cps),
+            interval_mode: AtomicBool::new(cfg.interval_mode),
+            interval_ms: AtomicU64::new(cfg.interval_ms.clamp(50, 3_600_000)),
             unlimited_anti_freeze: AtomicBool::new(cfg.unlimited_anti_freeze),
             duty_cycle_pct: AtomicU8::new(cfg.duty_cycle_pct.min(100)),
             esc_failsafe: AtomicBool::new(cfg.esc_failsafe),
@@ -480,10 +560,13 @@ impl AtomicEngineConfig {
             spatial_jitter_px: AtomicU8::new(cfg.spatial_jitter_px.min(6)),
             fatigue_pause_enabled: AtomicBool::new(cfg.fatigue_pause_enabled),
             anti_freeze_queue_limit: AtomicU32::new(cfg.anti_freeze_queue_limit),
-            batch_size: AtomicU32::new(cfg.batch_size.clamp(1, 128) as u32),
+            batch_size: AtomicU32::new(cfg.batch_size.clamp(1, 64) as u32),
             window_filter_enabled: AtomicBool::new(cfg.window_filter_enabled),
             click_limit_enabled: AtomicBool::new(cfg.click_limit_enabled),
             click_limit_count: AtomicU64::new(cfg.click_limit_count),
+            time_limit_enabled: AtomicBool::new(cfg.time_limit_enabled),
+            time_limit_secs: AtomicU64::new(cfg.time_limit_secs.max(1)),
+            start_delay_secs: AtomicU64::new(cfg.start_delay_secs.min(60)),
             filter_version: AtomicU64::new(1),
             filter_strings: RwLock::new((
                 cfg.selected_apps.clone(),
@@ -502,7 +585,14 @@ impl AtomicEngineConfig {
         self.position_mode.store(cfg.position_mode as u8, Ordering::Release);
         self.fixed_x.store(cfg.fixed_x, Ordering::Release);
         self.fixed_y.store(cfg.fixed_y, Ordering::Release);
+        self.tween_move_enabled
+            .store(cfg.tween_move_enabled, Ordering::Release);
+        self.tween_duration_ms
+            .store(cfg.tween_duration_ms.clamp(15, 400), Ordering::Release);
         self.target_cps.store(cfg.target_cps, Ordering::Release);
+        self.interval_mode.store(cfg.interval_mode, Ordering::Release);
+        self.interval_ms
+            .store(cfg.interval_ms.clamp(50, 3_600_000), Ordering::Release);
         self.unlimited_anti_freeze
             .store(cfg.unlimited_anti_freeze, Ordering::Release);
         self.duty_cycle_pct
@@ -526,13 +616,19 @@ impl AtomicEngineConfig {
         self.anti_freeze_queue_limit
             .store(cfg.anti_freeze_queue_limit, Ordering::Release);
         self.batch_size
-            .store(cfg.batch_size.clamp(1, 128) as u32, Ordering::Release);
+            .store(cfg.batch_size.clamp(1, 64) as u32, Ordering::Release);
         self.window_filter_enabled
             .store(cfg.window_filter_enabled, Ordering::Release);
         self.click_limit_enabled
             .store(cfg.click_limit_enabled, Ordering::Release);
         self.click_limit_count
             .store(cfg.click_limit_count, Ordering::Release);
+        self.time_limit_enabled
+            .store(cfg.time_limit_enabled, Ordering::Release);
+        self.time_limit_secs
+            .store(cfg.time_limit_secs.max(1), Ordering::Release);
+        self.start_delay_secs
+            .store(cfg.start_delay_secs.min(60), Ordering::Release);
         if let Ok(mut guard) = self.filter_strings.write() {
             *guard = (
                 cfg.selected_apps.clone(),

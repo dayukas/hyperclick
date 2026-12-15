@@ -1,13 +1,148 @@
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::OnceLock;
 use windows::core::PWSTR;
-use windows::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM};
+use windows::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM, POINT, RECT};
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
     PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
+    EnumWindows, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetWindowRect,
+    GetWindowTextW, GetWindowThreadProcessId, IsWindow, IsWindowVisible, WindowFromPoint,
+    GUITHREADINFO, GUI_INMOVESIZE,
 };
+
+type IsHungAppWindowFn = unsafe extern "system" fn(HWND) -> BOOL;
+
+static OWN_WINDOW_VISIBLE: AtomicBool = AtomicBool::new(true);
+static OWN_RECT_LEFT: AtomicI32 = AtomicI32::new(i32::MIN);
+static OWN_RECT_TOP: AtomicI32 = AtomicI32::new(i32::MIN);
+static OWN_RECT_RIGHT: AtomicI32 = AtomicI32::new(i32::MIN);
+static OWN_RECT_BOTTOM: AtomicI32 = AtomicI32::new(i32::MIN);
+
+#[inline]
+pub fn set_own_window_visible(visible: bool) {
+    OWN_WINDOW_VISIBLE.store(visible, Ordering::Release);
+}
+
+#[inline]
+pub fn update_own_window_rect(hwnd: HWND) {
+    if hwnd.0.is_null() {
+        return;
+    }
+    let mut rc = RECT::default();
+    unsafe {
+        if IsWindowVisible(hwnd).as_bool() && GetWindowRect(hwnd, &mut rc).is_ok() {
+            OWN_RECT_LEFT.store(rc.left, Ordering::Relaxed);
+            OWN_RECT_TOP.store(rc.top, Ordering::Relaxed);
+            OWN_RECT_RIGHT.store(rc.right, Ordering::Relaxed);
+            OWN_RECT_BOTTOM.store(rc.bottom, Ordering::Relaxed);
+            OWN_WINDOW_VISIBLE.store(true, Ordering::Release);
+        } else {
+            OWN_WINDOW_VISIBLE.store(false, Ordering::Release);
+        }
+    }
+}
+
+#[inline(always)]
+fn own_pid() -> u32 {
+    static PID: OnceLock<u32> = OnceLock::new();
+    *PID.get_or_init(std::process::id)
+}
+
+#[inline(always)]
+pub fn is_valid_window(hwnd: HWND) -> bool {
+    !hwnd.0.is_null() && unsafe { IsWindow(hwnd).as_bool() }
+}
+
+fn load_is_hung_app_window() -> Option<IsHungAppWindowFn> {
+    static FN: OnceLock<Option<IsHungAppWindowFn>> = OnceLock::new();
+    *FN.get_or_init(|| {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn LoadLibraryA(lp_lib_file_name: *const u8) -> isize;
+            fn GetProcAddress(
+                h_module: isize,
+                lp_proc_name: *const u8,
+            ) -> *const std::ffi::c_void;
+        }
+        unsafe {
+            let user32 = LoadLibraryA(b"user32.dll\0".as_ptr());
+            if user32 == 0 {
+                return None;
+            }
+            let ptr = GetProcAddress(user32, b"IsHungAppWindow\0".as_ptr());
+            if ptr.is_null() {
+                None
+            } else {
+                Some(std::mem::transmute::<*const std::ffi::c_void, IsHungAppWindowFn>(ptr))
+            }
+        }
+    })
+}
+
+/// Non-blocking check via DWM's `IsHungAppWindow` + `GUI_INMOVESIZE` so HyperClick pauses
+/// cleanly while a target window is frozen OR while the user is dragging/resizing a window.
+#[inline]
+pub fn is_foreground_responsive() -> bool {
+    unsafe {
+        let mut gti = GUITHREADINFO {
+            cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+            ..Default::default()
+        };
+        if GetGUIThreadInfo(0, &mut gti).as_bool() && (gti.flags.0 & GUI_INMOVESIZE.0) != 0 {
+            return false;
+        }
+        let hwnd = GetForegroundWindow();
+        if hwnd.0.is_null() {
+            return true;
+        }
+        if let Some(is_hung) = load_is_hung_app_window() {
+            !is_hung(hwnd).as_bool()
+        } else {
+            true
+        }
+    }
+}
+
+/// Zero-syscall fast path checks HyperClick's cached window rect first and only calls
+/// `WindowFromPoint` when the target point lies inside HyperClick's bounding box.
+#[inline]
+pub fn is_cursor_over_own_window(fixed_pos: Option<(i32, i32)>) -> bool {
+    if !OWN_WINDOW_VISIBLE.load(Ordering::Acquire) {
+        return false;
+    }
+    unsafe {
+        let pt = if let Some((x, y)) = fixed_pos {
+            POINT { x, y }
+        } else {
+            let mut cur = POINT::default();
+            if GetCursorPos(&mut cur).is_err() {
+                return false;
+            }
+            cur
+        };
+
+        let left = OWN_RECT_LEFT.load(Ordering::Relaxed);
+        let right = OWN_RECT_RIGHT.load(Ordering::Relaxed);
+        if right > left {
+            let top = OWN_RECT_TOP.load(Ordering::Relaxed);
+            let bottom = OWN_RECT_BOTTOM.load(Ordering::Relaxed);
+            if pt.x < left || pt.x >= right || pt.y < top || pt.y >= bottom {
+                return false;
+            }
+        }
+
+        let hwnd = WindowFromPoint(pt);
+        if hwnd.0.is_null() {
+            return false;
+        }
+        let mut pid: u32 = 0;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        pid != 0 && pid == own_pid()
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct OpenAppEntry {
@@ -106,11 +241,27 @@ impl CachedWindowFilter {
         }
         self.last_version = version;
         self.last_hwnd = 0;
-        let mut patterns: Vec<String> = selected_apps
-            .iter()
-            .map(|s| s.trim().to_lowercase())
-            .filter(|s| !s.is_empty())
-            .collect();
+        let mut patterns: Vec<String> = Vec::new();
+        for raw in selected_apps {
+            let trimmed = raw.trim().to_lowercase();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if let Some((title_part, exe_part)) = trimmed.rsplit_once(" (") {
+                if let Some(exe) = exe_part.strip_suffix(')') {
+                    let exe_clean = exe.trim();
+                    if !exe_clean.is_empty() {
+                        patterns.push(exe_clean.to_string());
+                    }
+                    let title_clean = title_part.trim();
+                    if !title_clean.is_empty() {
+                        patterns.push(title_clean.to_string());
+                    }
+                    continue;
+                }
+            }
+            patterns.push(trimmed);
+        }
         if patterns.is_empty() && !fallback.trim().is_empty() {
             patterns.push(fallback.trim().to_lowercase());
         }
@@ -131,8 +282,8 @@ impl CachedWindowFilter {
         let title_lower = read_window_title(hwnd).to_lowercase();
         let proc_lower = read_process_name(hwnd).to_lowercase();
         self.last_matched = self.patterns_lower.iter().any(|p| {
-            (!title_lower.is_empty() && (title_lower.contains(p) || p.contains(&title_lower)))
-                || (!proc_lower.is_empty() && p.contains(&proc_lower))
+            (!title_lower.is_empty() && title_lower.contains(p))
+                || (!proc_lower.is_empty() && proc_lower.contains(p))
         });
         self.last_matched
     }
@@ -162,6 +313,9 @@ pub fn find_target_hwnd(title_substring: &str) -> Option<HWND> {
     }
 
     unsafe extern "system" fn enum_find(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        if !IsWindowVisible(hwnd).as_bool() {
+            return BOOL(1);
+        }
         let ctx = &mut *(lparam.0 as *mut SearchCtx);
         let title = read_window_title(hwnd).to_lowercase();
         if !title.is_empty() && title != "hyperclick" && title.contains(&ctx.needle) {

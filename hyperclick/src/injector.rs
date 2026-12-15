@@ -186,6 +186,11 @@ impl PreparedBatch {
     }
 
     #[inline(always)]
+    pub fn screen_metrics(&self) -> VirtualScreenMetrics {
+        self.metrics
+    }
+
+    #[inline(always)]
     pub fn slice_for(
         &mut self,
         button: ClickButton,
@@ -194,32 +199,40 @@ impl PreparedBatch {
         fixed_xy: (i32, i32),
     ) -> &[INPUT] {
         let count = click_count.clamp(1, 128);
-        let needs_rebuild = !self.valid
-            || self.key_button != button
-            || self.key_is_fixed != is_fixed
-            || (is_fixed && self.key_fixed_xy != fixed_xy)
-            || self.key_count != count;
-
-        if needs_rebuild {
-            let fixed_opt = is_fixed.then_some(fixed_xy);
-            let (down_flag, up_flag, data) = button_flags(button);
-            let first_down =
-                make_mouse_input_with_metrics(down_flag, data, fixed_opt, self.metrics);
-            let down = make_mouse_input_with_metrics(down_flag, data, None, self.metrics);
-            let up = make_mouse_input_with_metrics(up_flag, data, None, self.metrics);
-
-            self.buf[0] = first_down;
-            self.buf[1] = up;
-            for i in 1..count {
-                self.buf[i * 2] = down;
-                self.buf[i * 2 + 1] = up;
+        if self.valid
+            && self.key_button == button
+            && self.key_is_fixed == is_fixed
+            && self.key_count == count
+        {
+            if is_fixed && self.key_fixed_xy != fixed_xy {
+                let (nx, ny) = self.metrics.to_absolute(fixed_xy.0, fixed_xy.1);
+                unsafe {
+                    self.buf[0].Anonymous.mi.dx = nx;
+                    self.buf[0].Anonymous.mi.dy = ny;
+                }
+                self.key_fixed_xy = fixed_xy;
             }
-            self.key_button = button;
-            self.key_is_fixed = is_fixed;
-            self.key_fixed_xy = fixed_xy;
-            self.key_count = count;
-            self.valid = true;
+            return &self.buf[..count * 2];
         }
+
+        let fixed_opt = is_fixed.then_some(fixed_xy);
+        let (down_flag, up_flag, data) = button_flags(button);
+        let first_down =
+            make_mouse_input_with_metrics(down_flag, data, fixed_opt, self.metrics);
+        let down = make_mouse_input_with_metrics(down_flag, data, None, self.metrics);
+        let up = make_mouse_input_with_metrics(up_flag, data, None, self.metrics);
+
+        self.buf[0] = first_down;
+        self.buf[1] = up;
+        for i in 1..count {
+            self.buf[i * 2] = down;
+            self.buf[i * 2 + 1] = up;
+        }
+        self.key_button = button;
+        self.key_is_fixed = is_fixed;
+        self.key_fixed_xy = fixed_xy;
+        self.key_count = count;
+        self.valid = true;
 
         &self.buf[..count * 2]
     }
@@ -247,6 +260,19 @@ impl ButtonGuard {
     #[inline(always)]
     pub fn send_raw_slice(&self, slice: &[INPUT]) -> u32 {
         unsafe { SendInput(slice, std::mem::size_of::<INPUT>() as i32) }
+    }
+
+    #[inline(always)]
+    pub fn move_cursor_abs(&self, x: i32, y: i32, metrics: VirtualScreenMetrics) {
+        let input = [make_mouse_input_with_metrics(
+            MOUSE_EVENT_FLAGS(0),
+            0,
+            Some((x, y)),
+            metrics,
+        )];
+        unsafe {
+            let _ = SendInput(&input, std::mem::size_of::<INPUT>() as i32);
+        }
     }
 
     #[inline(always)]
@@ -382,10 +408,24 @@ pub fn post_background_click(
     count: usize,
     fixed_opt: Option<(i32, i32)>,
 ) {
-    let (down_msg, up_msg, mk_wparam) = match button {
-        ClickButton::Right => (WM_RBUTTONDOWN, WM_RBUTTONUP, 0x0002usize),
-        ClickButton::Middle => (WM_MBUTTONDOWN, WM_MBUTTONUP, 0x0010usize),
-        _ => (WM_LBUTTONDOWN, WM_LBUTTONUP, 0x0001usize),
+    const WM_XBUTTONDOWN_MSG: u32 = 0x020B;
+    const WM_XBUTTONUP_MSG: u32 = 0x020C;
+    let (down_msg, up_msg, down_wparam, up_wparam) = match button {
+        ClickButton::Left => (WM_LBUTTONDOWN, WM_LBUTTONUP, 0x0001usize, 0usize),
+        ClickButton::Right => (WM_RBUTTONDOWN, WM_RBUTTONUP, 0x0002usize, 0usize),
+        ClickButton::Middle => (WM_MBUTTONDOWN, WM_MBUTTONUP, 0x0010usize, 0usize),
+        ClickButton::X1 => (
+            WM_XBUTTONDOWN_MSG,
+            WM_XBUTTONUP_MSG,
+            (1usize << 16) | 0x0020usize,
+            1usize << 16,
+        ),
+        ClickButton::X2 => (
+            WM_XBUTTONDOWN_MSG,
+            WM_XBUTTONUP_MSG,
+            (2usize << 16) | 0x0040usize,
+            2usize << 16,
+        ),
     };
     unsafe {
         let (sx, sy) = fixed_opt.unwrap_or_else(current_cursor_pos);
@@ -411,8 +451,8 @@ pub fn post_background_click(
         let packed = (((client_pt.y as u32) & 0xFFFF) << 16) | ((client_pt.x as u32) & 0xFFFF);
         let lparam = LPARAM(packed as isize);
         for _ in 0..count {
-            let _ = PostMessageW(target_hwnd, down_msg, WPARAM(mk_wparam), lparam);
-            let _ = PostMessageW(target_hwnd, up_msg, WPARAM(0), lparam);
+            let _ = PostMessageW(target_hwnd, down_msg, WPARAM(down_wparam), lparam);
+            let _ = PostMessageW(target_hwnd, up_msg, WPARAM(up_wparam), lparam);
         }
     }
 }

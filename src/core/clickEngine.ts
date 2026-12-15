@@ -22,7 +22,9 @@ export function formatDurationUs(us: number): string {
 export function computeClickWaitUs(
   targetCps: number,
   dutyCyclePct: number,
-  unlimitedAntiFreeze: boolean
+  unlimitedAntiFreeze: boolean,
+  intervalMode: boolean = false,
+  intervalMs: number = 5000
 ): ClickWaitBreakdown {
   if (unlimitedAntiFreeze) {
     return {
@@ -32,10 +34,13 @@ export function computeClickWaitUs(
       modeLabel: 'Zero-Sleep Atomic Batch + SwitchToThread Guard',
     };
   }
-  const safeCps = Math.max(1, targetCps);
   const clampedDuty = Math.min(100, Math.max(0, dutyCyclePct));
-  const periodUs = 1_000_000 / safeCps;
-  const clickUs = Number(((periodUs * clampedDuty) / 100).toFixed(1));
+  const safeIntervalMs = Math.min(3_600_000, Math.max(50, intervalMs));
+  const periodUs = intervalMode
+    ? safeIntervalMs * 1000
+    : 1_000_000 / Math.max(1, targetCps);
+  const rawClickUs = (periodUs * clampedDuty) / 100;
+  const clickUs = Number((intervalMode ? Math.min(250_000, rawClickUs) : rawClickUs).toFixed(1));
   const waitUs = Number((periodUs - clickUs).toFixed(1));
   return {
     periodUs: Number(periodUs.toFixed(1)),
@@ -53,10 +58,15 @@ export function estimateDeliveredCps(config: HyperClickConfig): number {
     return 1;
   }
   const isUnlimited = config.unlimitedAntiFreeze || config.mode === 'max_antifreeze';
-  const multiplier = config.clickType === 'double' ? 2 : 1;
+  const multiplier =
+    config.clickType === 'triple' ? 3 : config.clickType === 'double' ? 2 : 1;
   if (isUnlimited) {
     const batch = Math.max(1, Math.min(128, config.batchSize));
     return Number(Math.min(250000, batch * 4500).toFixed(0));
+  }
+  if (config.intervalMode) {
+    const safeMs = Math.min(3_600_000, Math.max(50, config.intervalMs));
+    return Number(((1000 / safeMs) * multiplier).toFixed(2));
   }
   return Math.min(10000, config.targetCps * multiplier);
 }

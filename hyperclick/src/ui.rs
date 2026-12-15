@@ -3,35 +3,91 @@ use crate::config::{
     AtomicEngineConfig, ClickButton, ClickMode, ClickType, ClickWaypoint, HyperClickConfig,
     PositionMode, TriggerMode,
 };
-use crate::engine::{wake_unlimited_worker, EngineTelemetry};
+use crate::engine::{wake_workers, EngineTelemetry};
 use crate::hooks::{
     begin_coord_pick, begin_hotkey_capture, is_capturing_hotkey, is_clicker_active,
-    poll_captured_hotkey, poll_picked_coord, set_clicker_active, shutdown_hooks,
-    update_hook_binding,
+    poll_captured_hotkey, poll_picked_coord, register_ui_context, set_clicker_active,
+    shutdown_hooks, update_hook_binding,
 };
-use crate::tray::{ensure_main_hwnd_captured, hide_main_window, TrayController};
+use crate::tray::{
+    ensure_main_hwnd_captured, hide_main_window, sync_own_window_bounds, TrayController,
+};
 use crate::window_filter::{enumerate_open_apps, OpenAppEntry};
-use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Rounding, Sense, Stroke, Vec2};
+use eframe::egui::{
+    self, Align2, Color32, FontFamily, FontId, Pos2, Rect, Rounding, Sense, Shape, Stroke,
+    TextStyle, Vec2,
+};
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const AUTO_RECHECK_INTERVAL: Duration = Duration::from_secs(15 * 60);
 
 const BG_OBSIDIAN: Color32 = Color32::from_rgb(9, 9, 11);
-const BG_SURFACE: Color32 = Color32::from_rgb(17, 17, 22);
-const BG_CONTROL: Color32 = Color32::from_rgb(26, 26, 33);
-const BG_CONTROL_HOVER: Color32 = Color32::from_rgb(36, 36, 46);
-const BORDER_HAIRLINE: Color32 = Color32::from_rgb(32, 32, 40);
+const BG_SURFACE: Color32 = Color32::from_rgb(16, 16, 20);
+const BG_CONTROL: Color32 = Color32::from_rgb(24, 24, 30);
+const BG_CONTROL_HOVER: Color32 = Color32::from_rgb(35, 35, 44);
+const BORDER_HAIRLINE: Color32 = Color32::from_rgb(34, 34, 42);
+const BORDER_CONTROL: Color32 = Color32::from_rgb(66, 66, 78);
 const CYAN_ACCENT: Color32 = Color32::from_rgb(34, 211, 238);
 const CYAN_DEEP_FILL: Color32 = Color32::from_rgb(8, 51, 68);
 const CRIMSON_ACCENT: Color32 = Color32::from_rgb(225, 29, 72);
 const EMERALD_ACCENT: Color32 = Color32::from_rgb(16, 185, 129);
 const AMBER_ACCENT: Color32 = Color32::from_rgb(245, 158, 11);
 const TEXT_PRIMARY: Color32 = Color32::from_rgb(244, 244, 245);
-const TEXT_MUTED: Color32 = Color32::from_rgb(142, 149, 162);
+const TEXT_MUTED: Color32 = Color32::from_rgb(148, 154, 166);
+
+fn configure_native_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    let mut loaded_ui = false;
+    let mut loaded_mono = false;
+
+    for path in [
+        r"C:\Windows\Fonts\segoeui.ttf",
+        r"C:\Windows\Fonts\segoeuisl.ttf",
+    ] {
+        if let Ok(bytes) = std::fs::read(path) {
+            fonts
+                .font_data
+                .insert("win_ui".to_owned(), egui::FontData::from_owned(bytes));
+            if let Some(list) = fonts.families.get_mut(&FontFamily::Proportional) {
+                list.insert(0, "win_ui".to_owned());
+            }
+            loaded_ui = true;
+            break;
+        }
+    }
+
+    for path in [
+        r"C:\Windows\Fonts\consola.ttf",
+        r"C:\Windows\Fonts\CascadiaMono.ttf",
+    ] {
+        if let Ok(bytes) = std::fs::read(path) {
+            fonts
+                .font_data
+                .insert("win_mono".to_owned(), egui::FontData::from_owned(bytes));
+            if let Some(list) = fonts.families.get_mut(&FontFamily::Monospace) {
+                list.insert(0, "win_mono".to_owned());
+            }
+            loaded_mono = true;
+            break;
+        }
+    }
+
+    // Trim unused embedded default fonts from RAM when both native Windows fonts loaded
+    if loaded_ui && loaded_mono {
+        fonts.font_data.retain(|k, _| k == "win_ui" || k == "win_mono");
+        for family in fonts.families.values_mut() {
+            family.retain(|k| k == "win_ui" || k == "win_mono");
+        }
+    }
+
+    ctx.set_fonts(fonts);
+}
 
 fn format_duration_us(us: f64) -> String {
     if us <= 0.05 {
@@ -47,43 +103,75 @@ fn format_duration_us(us: f64) -> String {
     }
 }
 
+fn draw_brand_logo(ui: &mut egui::Ui, active: bool) {
+    let size = Vec2::splat(34.0_f32);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let p = ui.painter_at(rect);
+    let accent = if active { EMERALD_ACCENT } else { CYAN_ACCENT };
+
+    p.rect_filled(rect, Rounding::same(8.0_f32), Color32::from_rgb(14, 14, 19));
+    p.rect_stroke(
+        rect,
+        Rounding::same(8.0_f32),
+        Stroke::new(1.2_f32, if active { EMERALD_ACCENT } else { Color32::from_rgb(44, 44, 56) }),
+    );
+
+    let pt = |nx: f32, ny: f32| {
+        Pos2::new(
+            rect.left() + rect.width() * nx,
+            rect.top() + rect.height() * ny,
+        )
+    };
+    let tip = pt(0.27_f32, 0.25_f32);
+    let foot = pt(0.41_f32, 0.77_f32);
+    let notch = pt(0.52_f32, 0.56_f32);
+    let wing = pt(0.77_f32, 0.46_f32);
+
+    p.add(Shape::convex_polygon(
+        vec![tip, foot, notch],
+        Color32::from_rgb(244, 244, 246),
+        Stroke::NONE,
+    ));
+    p.add(Shape::convex_polygon(
+        vec![tip, notch, wing],
+        accent,
+        Stroke::NONE,
+    ));
+    p.line_segment(
+        [pt(0.16_f32, 0.24_f32), pt(0.20_f32, 0.16_f32)],
+        Stroke::new(1.4_f32, accent),
+    );
+}
+
 fn seg_button(ui: &mut egui::Ui, label: &str, active: bool, min_w: f32) -> egui::Response {
     let text_color = if active { BG_OBSIDIAN } else { TEXT_PRIMARY };
     let fill = if active { CYAN_ACCENT } else { Color32::TRANSPARENT };
     ui.add(
-        egui::Button::new(egui::RichText::new(label).size(11.5_f32).strong().color(text_color))
-            .fill(fill)
-            .stroke(Stroke::NONE)
-            .rounding(Rounding::same(5.0_f32))
-            .min_size(Vec2::new(min_w, 22.0_f32)),
+        egui::Button::new(
+            egui::RichText::new(label)
+                .size(12.0_f32)
+                .strong()
+                .color(text_color),
+        )
+        .fill(fill)
+        .stroke(Stroke::NONE)
+        .rounding(Rounding::same(5.0_f32))
+        .min_size(Vec2::new(min_w, 22.0_f32)),
     )
 }
 
 fn seg_track(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::none()
         .fill(BG_OBSIDIAN)
+        .stroke(Stroke::new(1.0_f32, BORDER_HAIRLINE))
         .rounding(Rounding::same(7.0_f32))
-        .inner_margin(3.0_f32)
+        .inner_margin(2.5_f32)
         .show(ui, |ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(2.0_f32, 0.0_f32);
-            ui.horizontal(add_contents);
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(2.0_f32, 0.0_f32);
+                add_contents(ui);
+            });
         });
-}
-
-fn chip_button(ui: &mut egui::Ui, label: &str, active: bool, min_w: f32) -> egui::Response {
-    let text_color = if active {
-        BG_OBSIDIAN
-    } else {
-        Color32::from_rgb(212, 212, 218)
-    };
-    let fill = if active { CYAN_ACCENT } else { BG_CONTROL };
-    ui.add(
-        egui::Button::new(egui::RichText::new(label).size(11.5_f32).strong().color(text_color))
-            .fill(fill)
-            .stroke(Stroke::NONE)
-            .rounding(Rounding::same(6.0_f32))
-            .min_size(Vec2::new(min_w, 24.0_f32)),
-    )
 }
 
 fn section_divider(ui: &mut egui::Ui) {
@@ -110,6 +198,12 @@ pub struct HyperClickApp {
     update_in_progress: Arc<AtomicBool>,
     update_status: Arc<Mutex<String>>,
     open_apps_cache: Vec<OpenAppEntry>,
+    started_at: Instant,
+    startup_update_checked: bool,
+    last_update_check: Instant,
+    last_bounds_sync: Instant,
+    pending_save_at: Option<Instant>,
+    last_hook_sig: (u32, bool, TriggerMode, bool, u32),
 }
 
 impl HyperClickApp {
@@ -120,6 +214,9 @@ impl HyperClickApp {
         telemetry: Arc<EngineTelemetry>,
         shutdown: Arc<AtomicBool>,
     ) -> Self {
+        configure_native_fonts(&cc.egui_ctx);
+        register_ui_context(cc.egui_ctx.clone());
+
         let mut visuals = egui::Visuals::dark();
         visuals.extreme_bg_color = BG_OBSIDIAN;
         visuals.panel_fill = BG_OBSIDIAN;
@@ -136,20 +233,20 @@ impl HyperClickApp {
 
         visuals.widgets.inactive.bg_fill = BG_CONTROL;
         visuals.widgets.inactive.weak_bg_fill = BG_CONTROL;
-        visuals.widgets.inactive.bg_stroke = Stroke::NONE;
-        visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
+        visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, BORDER_CONTROL);
+        visuals.widgets.inactive.fg_stroke = Stroke::new(1.2_f32, TEXT_PRIMARY);
         visuals.widgets.inactive.rounding = Rounding::same(6.0_f32);
 
         visuals.widgets.hovered.bg_fill = BG_CONTROL_HOVER;
         visuals.widgets.hovered.weak_bg_fill = BG_CONTROL_HOVER;
         visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, CYAN_ACCENT);
-        visuals.widgets.hovered.fg_stroke = Stroke::new(1.2_f32, Color32::WHITE);
+        visuals.widgets.hovered.fg_stroke = Stroke::new(1.3_f32, Color32::WHITE);
         visuals.widgets.hovered.rounding = Rounding::same(6.0_f32);
 
         visuals.widgets.active.bg_fill = CYAN_DEEP_FILL;
         visuals.widgets.active.weak_bg_fill = CYAN_DEEP_FILL;
         visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, CYAN_ACCENT);
-        visuals.widgets.active.fg_stroke = Stroke::new(1.2_f32, Color32::WHITE);
+        visuals.widgets.active.fg_stroke = Stroke::new(1.3_f32, Color32::WHITE);
         visuals.widgets.active.rounding = Rounding::same(6.0_f32);
 
         visuals.selection.bg_fill = CYAN_ACCENT;
@@ -157,10 +254,26 @@ impl HyperClickApp {
         cc.egui_ctx.set_visuals(visuals);
 
         cc.egui_ctx.style_mut(|style| {
-            style.spacing.item_spacing = Vec2::new(8.0_f32, 7.0_f32);
-            style.spacing.button_padding = Vec2::new(10.0_f32, 4.5_f32);
-            style.spacing.interact_size.y = 24.0_f32;
-            style.spacing.slider_width = 220.0_f32;
+            style.text_styles.insert(
+                TextStyle::Body,
+                FontId::new(13.0_f32, FontFamily::Proportional),
+            );
+            style.text_styles.insert(
+                TextStyle::Button,
+                FontId::new(12.5_f32, FontFamily::Proportional),
+            );
+            style.text_styles.insert(
+                TextStyle::Small,
+                FontId::new(11.5_f32, FontFamily::Proportional),
+            );
+            style.text_styles.insert(
+                TextStyle::Monospace,
+                FontId::new(12.0_f32, FontFamily::Monospace),
+            );
+            style.spacing.item_spacing = Vec2::new(8.0_f32, 6.0_f32);
+            style.spacing.button_padding = Vec2::new(10.0_f32, 4.0_f32);
+            style.spacing.interact_size.y = 23.0_f32;
+            style.spacing.slider_width = 215.0_f32;
         });
 
         if config.always_on_top {
@@ -170,6 +283,15 @@ impl HyperClickApp {
 
         let hidden_in_tray = Arc::new(AtomicBool::new(false));
         let tray = TrayController::init(cc.egui_ctx.clone(), hidden_in_tray.clone(), shutdown.clone());
+        let now = Instant::now();
+
+        let hook_sig = (
+            config.hotkey_vk,
+            config.hotkey_is_mouse,
+            config.trigger_mode,
+            config.esc_failsafe,
+            config.button.vk_code(),
+        );
 
         Self {
             config,
@@ -189,13 +311,35 @@ impl HyperClickApp {
             update_in_progress: Arc::new(AtomicBool::new(false)),
             update_status: Arc::new(Mutex::new(String::new())),
             open_apps_cache: Vec::new(),
+            started_at: now,
+            startup_update_checked: false,
+            last_update_check: now,
+            last_bounds_sync: now,
+            pending_save_at: None,
+            last_hook_sig: hook_sig,
+        }
+    }
+
+    fn flush_pending_save(&mut self) {
+        if self.pending_save_at.take().is_some() {
+            let _ = self.config.save_toml("hyperclick.toml");
+        }
+    }
+
+    fn effective_github_repo(&self) -> String {
+        let trimmed = self.config.github_repo.trim();
+        if trimmed.is_empty() {
+            "dayukas/hyperclick".to_string()
+        } else {
+            trimmed.to_string()
         }
     }
 
     fn trigger_clean_exit(&mut self, ctx: &egui::Context) {
+        self.flush_pending_save();
         set_clicker_active(false);
         self.shutdown.store(true, Ordering::Release);
-        wake_unlimited_worker();
+        wake_workers();
         self.hidden_in_tray.store(false, Ordering::Release);
         shutdown_hooks();
         self._tray = None;
@@ -216,9 +360,9 @@ impl HyperClickApp {
         }
         if let Ok(mut s) = status.lock() {
             *s = if run_git_pull {
-                "Running git pull --ff-only...".to_string()
+                "Pulling latest commits...".to_string()
             } else {
-                "Building updated hyperclick.exe with cargo...".to_string()
+                "Building hyperclick.exe...".to_string()
             };
         }
         std::thread::spawn(move || {
@@ -251,8 +395,7 @@ impl HyperClickApp {
                 {
                     Ok(o) if o.status.success() => {
                         if let Ok(mut s) = status.lock() {
-                            *s = "git pull complete. Running cargo build --release in hyperclick/..."
-                                .to_string();
+                            *s = "Git pull complete. Compiling release build...".to_string();
                         }
                         ctx.request_repaint();
                     }
@@ -263,7 +406,7 @@ impl HyperClickApp {
                             .unwrap_or("git pull failed")
                             .to_string();
                         if let Ok(mut s) = status.lock() {
-                            *s = format!("git pull error: {err_tail}");
+                            *s = format!("Git pull error: {err_tail}");
                         }
                         in_progress.store(false, Ordering::Release);
                         ctx.request_repaint();
@@ -408,6 +551,7 @@ impl HyperClickApp {
         github_repo: String,
         token: String,
         install_now: bool,
+        silent: bool,
         in_progress: Arc<AtomicBool>,
         available_tag: Arc<Mutex<Option<String>>>,
         status: Arc<Mutex<String>>,
@@ -418,18 +562,22 @@ impl HyperClickApp {
             return;
         }
         let Some((owner, repo)) = parse_github_repo(&github_repo) else {
-            if let Ok(mut s) = status.lock() {
-                *s = "Enter GitHub repo as owner/repo (e.g. dayukas/hyperclick).".to_string();
+            if !silent {
+                if let Ok(mut s) = status.lock() {
+                    *s = "Enter repo as owner/repo (e.g. dayukas/hyperclick).".to_string();
+                }
             }
             in_progress.store(false, Ordering::Release);
             return;
         };
-        if let Ok(mut s) = status.lock() {
-            *s = if install_now {
-                format!("Downloading latest release from {owner}/{repo}...")
-            } else {
-                format!("Checking GitHub Releases on {owner}/{repo}...")
-            };
+        if !silent {
+            if let Ok(mut s) = status.lock() {
+                *s = if install_now {
+                    format!("Downloading release from {owner}/{repo}...")
+                } else {
+                    format!("Checking {owner}/{repo} for updates...")
+                };
+            }
         }
         std::thread::spawn(move || {
             let mut builder = self_update::backends::github::Update::configure();
@@ -454,8 +602,10 @@ impl HyperClickApp {
             let updater = match builder.build() {
                 Ok(u) => u,
                 Err(e) => {
-                    if let Ok(mut s) = status.lock() {
-                        *s = format!("GitHub updater config error: {e}");
+                    if !silent {
+                        if let Ok(mut s) = status.lock() {
+                            *s = format!("Updater config error: {e}");
+                        }
                     }
                     in_progress.store(false, Ordering::Release);
                     ctx.request_repaint();
@@ -480,14 +630,18 @@ impl HyperClickApp {
                             if let Ok(mut t) = available_tag.lock() {
                                 *t = None;
                             }
-                            if let Ok(mut s) = status.lock() {
-                                *s = format!("Up to date (v{current}).");
+                            if !silent {
+                                if let Ok(mut s) = status.lock() {
+                                    *s = format!("You're up to date (v{current}).");
+                                }
                             }
                         }
                     }
                     Err(e) => {
-                        if let Ok(mut s) = status.lock() {
-                            *s = format!("Release check failed: {e}");
+                        if !silent {
+                            if let Ok(mut s) = status.lock() {
+                                *s = format!("Release check failed: {e}");
+                            }
                         }
                     }
                 }
@@ -520,7 +674,7 @@ impl HyperClickApp {
                 }
                 Err(e) => {
                     if let Ok(mut s) = status.lock() {
-                        *s = format!("GitHub update failed: {e}");
+                        *s = format!("Update failed: {e}");
                     }
                     in_progress.store(false, Ordering::Release);
                     ctx.request_repaint();
@@ -572,7 +726,7 @@ impl HyperClickApp {
 
     fn draw_interactive_mouse(ui: &mut egui::Ui, selected: &mut ClickButton) -> bool {
         let mut changed = false;
-        let desired_size = Vec2::new(124.0_f32, 138.0_f32);
+        let desired_size = Vec2::new(124.0_f32, 134.0_f32);
         let (rect, response) = ui.allocate_exact_size(desired_size, Sense::click());
         let painter = ui.painter_at(rect);
         let hover_pos = response.hover_pos();
@@ -588,36 +742,36 @@ impl HyperClickApp {
         painter.rect_stroke(
             body,
             shell_rounding,
-            Stroke::new(1.2_f32, Color32::from_rgb(48, 48, 58)),
+            Stroke::new(1.2_f32, Color32::from_rgb(52, 52, 64)),
         );
 
         let left_rect = Rect::from_min_max(
             Pos2::new(body.left() + 5.0_f32, body.top() + 5.0_f32),
-            Pos2::new(body.center().x - 9.0_f32, body.top() + 54.0_f32),
+            Pos2::new(body.center().x - 9.0_f32, body.top() + 52.0_f32),
         );
         let mid_rect = Rect::from_min_max(
             Pos2::new(body.center().x - 7.0_f32, body.top() + 12.0_f32),
-            Pos2::new(body.center().x + 7.0_f32, body.top() + 48.0_f32),
+            Pos2::new(body.center().x + 7.0_f32, body.top() + 47.0_f32),
         );
         let right_rect = Rect::from_min_max(
             Pos2::new(body.center().x + 9.0_f32, body.top() + 5.0_f32),
-            Pos2::new(body.right() - 5.0_f32, body.top() + 54.0_f32),
+            Pos2::new(body.right() - 5.0_f32, body.top() + 52.0_f32),
         );
         let x2_rect = Rect::from_min_max(
-            Pos2::new(body.left() - 6.0_f32, body.top() + 52.0_f32),
-            Pos2::new(body.left() + 6.0_f32, body.top() + 74.0_f32),
+            Pos2::new(body.left() - 6.0_f32, body.top() + 51.0_f32),
+            Pos2::new(body.left() + 6.0_f32, body.top() + 72.0_f32),
         );
         let x1_rect = Rect::from_min_max(
-            Pos2::new(body.left() - 6.0_f32, body.top() + 77.0_f32),
-            Pos2::new(body.left() + 6.0_f32, body.top() + 99.0_f32),
+            Pos2::new(body.left() - 6.0_f32, body.top() + 75.0_f32),
+            Pos2::new(body.left() + 6.0_f32, body.top() + 96.0_f32),
         );
 
         painter.line_segment(
             [
-                Pos2::new(body.left() + 8.0_f32, body.top() + 58.5_f32),
-                Pos2::new(body.right() - 6.0_f32, body.top() + 58.5_f32),
+                Pos2::new(body.left() + 8.0_f32, body.top() + 57.0_f32),
+                Pos2::new(body.right() - 6.0_f32, body.top() + 57.0_f32),
             ],
-            Stroke::new(1.0_f32, Color32::from_rgb(32, 32, 40)),
+            Stroke::new(1.0_f32, Color32::from_rgb(34, 34, 42)),
         );
 
         let regions = [
@@ -683,14 +837,14 @@ impl HyperClickApp {
             } else if is_hovered {
                 Stroke::new(1.2_f32, CYAN_ACCENT)
             } else {
-                Stroke::new(1.0_f32, Color32::from_rgb(46, 46, 56))
+                Stroke::new(1.0_f32, Color32::from_rgb(48, 48, 58))
             };
 
             painter.rect_filled(r, rounding, fill);
             painter.rect_stroke(r, rounding, stroke);
             if btn == ClickButton::Middle {
                 let tick_color = if is_sel { BG_OBSIDIAN } else { TEXT_MUTED };
-                for dy in [-6.5_f32, 0.0_f32, 6.5_f32] {
+                for dy in [-6.0_f32, 0.0_f32, 6.0_f32] {
                     painter.line_segment(
                         [
                             Pos2::new(r.center().x - 3.5_f32, r.center().y + dy),
@@ -747,6 +901,36 @@ impl eframe::App for HyperClickApp {
             return;
         }
 
+        // Silent startup check (after 1.5s) and periodic 15m recheck for GitHub Releases
+        if self.config.auto_check_updates && !self.update_in_progress.load(Ordering::Acquire) {
+            let now = Instant::now();
+            let should_check = if !self.startup_update_checked {
+                if now.duration_since(self.started_at) >= Duration::from_millis(1500) {
+                    self.startup_update_checked = true;
+                    true
+                } else {
+                    false
+                }
+            } else {
+                now.duration_since(self.last_update_check) >= AUTO_RECHECK_INTERVAL
+            };
+
+            if should_check {
+                self.last_update_check = now;
+                Self::start_github_release_action(
+                    self.effective_github_repo(),
+                    self.github_token.clone(),
+                    false,
+                    true,
+                    self.update_in_progress.clone(),
+                    self.available_release_tag.clone(),
+                    self.update_status.clone(),
+                    self.shutdown.clone(),
+                    ctx.clone(),
+                );
+            }
+        }
+
         let active = is_clicker_active();
         let live_cps = self.telemetry.live_cps.0.load(Ordering::Relaxed);
         if let Some(tray) = &mut self._tray {
@@ -757,8 +941,13 @@ impl eframe::App for HyperClickApp {
             return;
         }
         if ctx.input(|i| i.viewport().minimized.unwrap_or(false)) {
-            ctx.request_repaint_after(std::time::Duration::from_millis(500));
+            self.flush_pending_save();
+            ctx.request_repaint_after(Duration::from_millis(500));
             return;
+        }
+        if self.last_bounds_sync.elapsed() >= Duration::from_millis(400) {
+            self.last_bounds_sync = Instant::now();
+            sync_own_window_bounds();
         }
 
         let mut changed = false;
@@ -790,128 +979,157 @@ impl eframe::App for HyperClickApp {
         }
 
         let total_clicks = self.telemetry.total_clicks.0.load(Ordering::Relaxed);
+        let time_remaining = self.telemetry.time_remaining_secs.0.load(Ordering::Relaxed);
+        let delay_remaining_ms = self.telemetry.delay_remaining_ms.0.load(Ordering::Relaxed);
         let uipi_blocked = self.telemetry.uipi_blocked.0.load(Ordering::Relaxed);
         let is_unlimited = self.config.unlimited_anti_freeze
             || self.config.mode == ClickMode::MaxAntiFreeze;
+        let is_interval = self.config.interval_mode && !is_unlimited;
         let (click_us, wait_us) = self.config.click_wait_us();
+        let pending_release = self
+            .available_release_tag
+            .lock()
+            .ok()
+            .and_then(|t| t.clone());
 
-        // Borderless elevated surface bands — zero boxy wireframe clutter
         let band_frame = egui::Frame::none()
             .fill(BG_SURFACE)
             .stroke(Stroke::NONE)
             .rounding(Rounding::same(10.0_f32))
-            .inner_margin(13.0_f32);
+            .inner_margin(12.0_f32);
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::none().fill(BG_OBSIDIAN).inner_margin(15.0_f32))
+            .frame(egui::Frame::none().fill(BG_OBSIDIAN).inner_margin(14.0_f32))
             .show(ctx, |ui| {
-                // Top ambient status hairline when running
+                // Ambient active bar
                 if active {
                     let bar = ui.allocate_space(Vec2::new(ui.available_width(), 2.0_f32)).1;
                     ui.painter().rect_filled(bar, Rounding::same(1.0_f32), EMERALD_ACCENT);
                     ui.add_space(6.0_f32);
                 }
 
+                // Pinned Header: Custom Brand Logo + Live Readout + Primary Action
+                ui.horizontal(|ui| {
+                    draw_brand_logo(ui, active);
+                    ui.add_space(4.0_f32);
+
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(6.0_f32, 1.0_f32);
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new("HyperClick")
+                                    .size(18.5_f32)
+                                    .strong()
+                                    .color(Color32::WHITE),
+                            );
+                            ui.label(
+                                egui::RichText::new(concat!("v", env!("CARGO_PKG_VERSION")))
+                                    .size(11.0_f32)
+                                    .color(TEXT_MUTED),
+                            );
+                        });
+                        ui.horizontal(|ui| {
+                            let (status_label, status_color) = if active && delay_remaining_ms > 0 {
+                                (
+                                    format!("Delay {:.1}s...", (delay_remaining_ms as f32) / 1000.0),
+                                    AMBER_ACCENT,
+                                )
+                            } else if active {
+                                ("Running".to_string(), EMERALD_ACCENT)
+                            } else {
+                                ("Ready".to_string(), TEXT_MUTED)
+                            };
+                            ui.label(
+                                egui::RichText::new(status_label)
+                                    .size(11.5_f32)
+                                    .strong()
+                                    .color(status_color),
+                            );
+                            ui.label(
+                                egui::RichText::new("·")
+                                    .size(11.5_f32)
+                                    .color(TEXT_MUTED),
+                            );
+                            ui.label(
+                                egui::RichText::new(format!("{live_cps} CPS"))
+                                    .monospace()
+                                    .size(12.0_f32)
+                                    .strong()
+                                    .color(if active { CYAN_ACCENT } else { TEXT_PRIMARY }),
+                            );
+                            ui.label(
+                                egui::RichText::new(format!("· {total_clicks} clicks"))
+                                    .monospace()
+                                    .size(11.5_f32)
+                                    .color(TEXT_MUTED),
+                            );
+                            if active && self.config.time_limit_enabled && time_remaining > 0 {
+                                ui.label(
+                                    egui::RichText::new(format!("· {time_remaining}s"))
+                                        .monospace()
+                                        .size(11.5_f32)
+                                        .color(AMBER_ACCENT),
+                                );
+                            }
+                            if total_clicks > 0
+                                && ui
+                                    .add(
+                                        egui::Button::new(
+                                            egui::RichText::new("Reset")
+                                                .size(11.0_f32)
+                                                .color(TEXT_MUTED),
+                                        )
+                                        .frame(false),
+                                    )
+                                    .clicked()
+                            {
+                                self.telemetry.reset_clicks();
+                            }
+                        });
+                    });
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let btn_label = if active {
+                            format!("STOP ({})", self.config.hotkey_label)
+                        } else {
+                            format!("START ({})", self.config.hotkey_label)
+                        };
+                        let btn_fill = if active { CRIMSON_ACCENT } else { CYAN_ACCENT };
+                        let btn_text = if active { Color32::WHITE } else { BG_OBSIDIAN };
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    egui::RichText::new(btn_label)
+                                        .size(12.5_f32)
+                                        .strong()
+                                        .color(btn_text),
+                                )
+                                .fill(btn_fill)
+                                .stroke(Stroke::NONE)
+                                .rounding(Rounding::same(8.0_f32))
+                                .min_size(Vec2::new(124.0_f32, 34.0_f32)),
+                            )
+                            .clicked()
+                        {
+                            set_clicker_active(!active);
+                        }
+                    });
+                });
+
+                if uipi_blocked {
+                    ui.add_space(4.0_f32);
+                    ui.colored_label(
+                        CRIMSON_ACCENT,
+                        "Target window requires Administrator privileges.",
+                    );
+                }
+
+                ui.add_space(10.0_f32);
+
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.set_min_width(ui.available_width());
-
-                        // Header: App Title + Inline Live Stats + Primary CTA
-                        ui.horizontal(|ui| {
-                            ui.vertical(|ui| {
-                                ui.horizontal(|ui| {
-                                    ui.label(
-                                        egui::RichText::new("HyperClick")
-                                            .size(20.0_f32)
-                                            .strong()
-                                            .color(Color32::WHITE),
-                                    );
-                                    ui.label(
-                                        egui::RichText::new(concat!("v", env!("CARGO_PKG_VERSION")))
-                                            .size(11.0_f32)
-                                            .color(TEXT_MUTED),
-                                    );
-                                });
-                                ui.horizontal(|ui| {
-                                    ui.label(
-                                        egui::RichText::new(if active { "Running" } else { "Ready" })
-                                            .size(11.5_f32)
-                                            .strong()
-                                            .color(if active { EMERALD_ACCENT } else { TEXT_MUTED }),
-                                    );
-                                    ui.label(
-                                        egui::RichText::new("·")
-                                            .size(11.5_f32)
-                                            .color(TEXT_MUTED),
-                                    );
-                                    ui.label(
-                                        egui::RichText::new(format!("{live_cps} CPS"))
-                                            .monospace()
-                                            .size(12.0_f32)
-                                            .strong()
-                                            .color(if active { CYAN_ACCENT } else { TEXT_PRIMARY }),
-                                    );
-                                    ui.label(
-                                        egui::RichText::new(format!("· {total_clicks} clicks"))
-                                            .monospace()
-                                            .size(11.5_f32)
-                                            .color(TEXT_MUTED),
-                                    );
-                                    if total_clicks > 0
-                                        && ui
-                                            .add(
-                                                egui::Button::new(
-                                                    egui::RichText::new("Reset")
-                                                        .size(10.5_f32)
-                                                        .color(TEXT_MUTED),
-                                                )
-                                                .frame(false),
-                                            )
-                                            .clicked()
-                                    {
-                                        self.telemetry.reset_clicks();
-                                    }
-                                });
-                            });
-
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                let btn_label = if active {
-                                    format!("STOP ({})", self.config.hotkey_label)
-                                } else {
-                                    format!("START ({})", self.config.hotkey_label)
-                                };
-                                let btn_fill = if active { CRIMSON_ACCENT } else { CYAN_ACCENT };
-                                let btn_text = if active { Color32::WHITE } else { BG_OBSIDIAN };
-                                if ui
-                                    .add(
-                                        egui::Button::new(
-                                            egui::RichText::new(btn_label)
-                                                .size(12.5_f32)
-                                                .strong()
-                                                .color(btn_text),
-                                        )
-                                        .fill(btn_fill)
-                                        .stroke(Stroke::NONE)
-                                        .rounding(Rounding::same(8.0_f32))
-                                        .min_size(Vec2::new(124.0_f32, 34.0_f32)),
-                                    )
-                                    .clicked()
-                                {
-                                    set_clicker_active(!active);
-                                }
-                            });
-                        });
-
-                        if uipi_blocked {
-                            ui.add_space(4.0_f32);
-                            ui.colored_label(
-                                CRIMSON_ACCENT,
-                                "Blocked by elevated app: run HyperClick as Administrator.",
-                            );
-                        }
-
-                        ui.add_space(10.0_f32);
 
                         // Trigger Band
                         band_frame.show(ui, |ui| {
@@ -919,7 +1137,7 @@ impl eframe::App for HyperClickApp {
                             ui.horizontal(|ui| {
                                 ui.label(
                                     egui::RichText::new("Trigger")
-                                        .size(13.0_f32)
+                                        .size(13.5_f32)
                                         .strong()
                                         .color(Color32::WHITE),
                                 );
@@ -932,7 +1150,7 @@ impl eframe::App for HyperClickApp {
                                                 )
                                                 .min_size(Vec2::new(22.0_f32, 22.0_f32)),
                                             )
-                                            .on_hover_text("Click in all apps")
+                                            .on_hover_text("Clear app filter")
                                             .clicked()
                                     {
                                         self.config.selected_apps.clear();
@@ -953,9 +1171,9 @@ impl eframe::App for HyperClickApp {
 
                             ui.horizontal(|ui| {
                                 let hotkey_lbl = if self.capturing_hotkey {
-                                    "Press key or button...".to_string()
+                                    "Press any key or mouse button...".to_string()
                                 } else {
-                                    format!("Hotkey: {}", self.config.hotkey_label)
+                                    format!("Key: {}", self.config.hotkey_label)
                                 };
                                 let hotkey_btn = egui::Button::new(
                                     egui::RichText::new(hotkey_lbl)
@@ -972,13 +1190,16 @@ impl eframe::App for HyperClickApp {
                                 } else {
                                     BG_OBSIDIAN
                                 })
-                                .stroke(if self.capturing_hotkey {
-                                    Stroke::new(1.0_f32, CYAN_ACCENT)
-                                } else {
-                                    Stroke::NONE
-                                })
+                                .stroke(Stroke::new(
+                                    1.0_f32,
+                                    if self.capturing_hotkey {
+                                        CYAN_ACCENT
+                                    } else {
+                                        BORDER_HAIRLINE
+                                    },
+                                ))
                                 .rounding(Rounding::same(7.0_f32))
-                                .min_size(Vec2::new(172.0_f32, 28.0_f32));
+                                .min_size(Vec2::new(172.0_f32, 27.0_f32));
 
                                 if ui.add(hotkey_btn).clicked() {
                                     self.capturing_hotkey = true;
@@ -1013,18 +1234,18 @@ impl eframe::App for HyperClickApp {
 
                             ui.horizontal_wrapped(|ui| {
                                 changed |= ui
-                                    .checkbox(&mut self.config.esc_failsafe, "Esc stops")
+                                    .checkbox(&mut self.config.esc_failsafe, "Stop on Esc")
                                     .changed();
                                 changed |= ui
-                                    .checkbox(&mut self.config.corner_failsafe, "Corner stop (0,0)")
+                                    .checkbox(&mut self.config.corner_failsafe, "Top-left failsafe")
                                     .changed();
                                 changed |= ui
-                                    .checkbox(&mut self.config.sound_feedback, "Sound")
+                                    .checkbox(&mut self.config.sound_feedback, "Click sound")
                                     .changed();
                             });
                         });
 
-                        ui.add_space(10.0_f32);
+                        ui.add_space(8.0_f32);
 
                         // Click Speed Band
                         band_frame.show(ui, |ui| {
@@ -1032,13 +1253,50 @@ impl eframe::App for HyperClickApp {
                             ui.horizontal(|ui| {
                                 ui.label(
                                     egui::RichText::new("Click Speed")
-                                        .size(13.0_f32)
+                                        .size(13.5_f32)
                                         .strong()
                                         .color(Color32::WHITE),
                                 );
+                                ui.add_space(4.0_f32);
+                                egui::ComboBox::from_id_salt("preset_combo")
+                                    .width(126.0_f32)
+                                    .selected_text(
+                                        egui::RichText::new(&self.config.profile_name)
+                                            .size(11.5_f32)
+                                            .color(TEXT_PRIMARY),
+                                    )
+                                    .show_ui(ui, |ui| {
+                                        for (key, label) in [
+                                            ("slow_5s", "AFK Every 5s"),
+                                            ("humanized_20", "Games 20 CPS"),
+                                            ("fast_100", "Fast 100 CPS"),
+                                            ("ultra_1000", "Ultra 1,000 CPS"),
+                                            ("max_antifreeze", "Max Speed"),
+                                        ] {
+                                            if ui
+                                                .selectable_label(
+                                                    self.config.profile_name == label,
+                                                    label,
+                                                )
+                                                .clicked()
+                                            {
+                                                self.config.apply_preset(key);
+                                                changed = true;
+                                            }
+                                        }
+                                    });
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     let badge = if is_unlimited {
-                                        format!("MAX SPEED · {}x", self.config.batch_size.clamp(1, 128))
+                                        format!("Max Speed · {}x", self.config.batch_size.clamp(1, 64))
+                                    } else if is_interval {
+                                        if self.config.interval_ms < 1000 {
+                                            format!("Every {} ms", self.config.interval_ms)
+                                        } else {
+                                            format!(
+                                                "Every {:.1} s",
+                                                (self.config.interval_ms as f64) / 1000.0
+                                            )
+                                        }
                                     } else {
                                         format!("{} CPS", self.config.target_cps)
                                     };
@@ -1053,59 +1311,111 @@ impl eframe::App for HyperClickApp {
                             });
 
                             ui.horizontal_wrapped(|ui| {
-                                if chip_button(ui, "Unlimited", is_unlimited, 76.0_f32).clicked() {
-                                    let next = !is_unlimited;
-                                    self.config.unlimited_anti_freeze = next;
-                                    if self.config.mode != ClickMode::BackgroundHwnd {
-                                        self.config.mode = if next {
-                                            ClickMode::MaxAntiFreeze
-                                        } else {
-                                            ClickMode::TargetCps
-                                        };
-                                    }
-                                    changed = true;
-                                }
-
-                                if ui
-                                    .add_enabled(
-                                        !is_unlimited,
-                                        egui::DragValue::new(&mut self.config.target_cps)
-                                            .range(1..=10000)
-                                            .suffix(" CPS"),
-                                    )
-                                    .changed()
-                                {
-                                    self.config.unlimited_anti_freeze = false;
-                                    if self.config.mode == ClickMode::MaxAntiFreeze {
-                                        self.config.mode = ClickMode::TargetCps;
-                                    }
-                                    changed = true;
-                                }
-
                                 seg_track(ui, |ui| {
-                                    for preset in [10u32, 100, 1000, 3000] {
-                                        let is_selected =
-                                            !is_unlimited && self.config.target_cps == preset;
-                                        if seg_button(ui, &format!("{preset}"), is_selected, 40.0_f32)
-                                            .clicked()
-                                        {
-                                            self.config.target_cps = preset;
-                                            self.config.unlimited_anti_freeze = false;
-                                            if self.config.mode == ClickMode::MaxAntiFreeze {
-                                                self.config.mode = ClickMode::TargetCps;
-                                            }
-                                            changed = true;
+                                    if seg_button(
+                                        ui,
+                                        "CPS",
+                                        !is_unlimited && !is_interval,
+                                        40.0_f32,
+                                    )
+                                    .clicked()
+                                    {
+                                        self.config.interval_mode = false;
+                                        self.config.unlimited_anti_freeze = false;
+                                        if self.config.mode == ClickMode::MaxAntiFreeze {
+                                            self.config.mode = ClickMode::TargetCps;
                                         }
+                                        self.config.profile_name = "Custom".to_string();
+                                        changed = true;
+                                    }
+                                    if seg_button(ui, "Every", is_interval, 46.0_f32).clicked() {
+                                        self.config.interval_mode = true;
+                                        self.config.unlimited_anti_freeze = false;
+                                        if self.config.mode == ClickMode::MaxAntiFreeze {
+                                            self.config.mode = ClickMode::TargetCps;
+                                        }
+                                        self.config.profile_name = "Custom".to_string();
+                                        changed = true;
+                                    }
+                                    if seg_button(ui, "Max", is_unlimited, 40.0_f32).clicked() {
+                                        self.config.unlimited_anti_freeze = true;
+                                        self.config.interval_mode = false;
+                                        if self.config.mode != ClickMode::BackgroundHwnd {
+                                            self.config.mode = ClickMode::MaxAntiFreeze;
+                                        }
+                                        self.config.profile_name = "Custom".to_string();
+                                        changed = true;
                                     }
                                 });
+
+                                if is_interval {
+                                    let mut secs =
+                                        (self.config.interval_ms.clamp(50, 3_600_000) as f64) / 1000.0;
+                                    if ui
+                                        .add(
+                                            egui::DragValue::new(&mut secs)
+                                                .range(0.05..=3600.0)
+                                                .speed(0.1)
+                                                .fixed_decimals(2)
+                                                .suffix(" s"),
+                                        )
+                                        .changed()
+                                    {
+                                        self.config.interval_ms =
+                                            (secs * 1000.0).round().clamp(50.0, 3_600_000.0) as u64;
+                                        self.config.profile_name = "Custom".to_string();
+                                        changed = true;
+                                    }
+
+                                    seg_track(ui, |ui| {
+                                        for (ms, label) in [
+                                            (500u64, "0.5s"),
+                                            (5000u64, "5s"),
+                                            (30000u64, "30s"),
+                                            (60000u64, "60s"),
+                                        ] {
+                                            let selected = self.config.interval_ms == ms;
+                                            if seg_button(ui, label, selected, 38.0_f32).clicked() {
+                                                self.config.interval_ms = ms;
+                                                self.config.profile_name = "Custom".to_string();
+                                                changed = true;
+                                            }
+                                        }
+                                    });
+                                } else if !is_unlimited {
+                                    if ui
+                                        .add(
+                                            egui::DragValue::new(&mut self.config.target_cps)
+                                                .range(1..=10000)
+                                                .suffix(" CPS"),
+                                        )
+                                        .changed()
+                                    {
+                                        self.config.profile_name = "Custom".to_string();
+                                        changed = true;
+                                    }
+
+                                    seg_track(ui, |ui| {
+                                        for preset in [10u32, 100, 1000, 3000] {
+                                            let is_selected = self.config.target_cps == preset;
+                                            if seg_button(ui, &format!("{preset}"), is_selected, 40.0_f32)
+                                                .clicked()
+                                            {
+                                                self.config.target_cps = preset;
+                                                self.config.profile_name = "Custom".to_string();
+                                                changed = true;
+                                            }
+                                        }
+                                    });
+                                }
                             });
 
                             if is_unlimited {
-                                let mut batch_u32 = self.config.batch_size.clamp(1, 128) as u32;
+                                let mut batch_u32 = self.config.batch_size.clamp(1, 64) as u32;
                                 if ui
                                     .add(
-                                        egui::Slider::new(&mut batch_u32, 1..=128)
-                                            .text("Batch size"),
+                                        egui::Slider::new(&mut batch_u32, 1..=64)
+                                            .text("Burst size"),
                                     )
                                     .changed()
                                 {
@@ -1113,24 +1423,23 @@ impl eframe::App for HyperClickApp {
                                     changed = true;
                                 }
                                 ui.label(
-                                    egui::RichText::new("Dedicated spin-lock thread · 0 ms delay")
-                                        .size(11.0_f32)
+                                    egui::RichText::new("Adaptive anti-freeze bursts (keeps mouse & Windows responsive)")
+                                        .size(11.5_f32)
                                         .color(CYAN_ACCENT),
                                 );
                             } else {
-                                if ui
-                                    .add(
-                                        egui::Slider::new(&mut self.config.target_cps, 1..=2500)
-                                            .logarithmic(true)
-                                            .show_value(false),
-                                    )
-                                    .changed()
-                                {
-                                    self.config.unlimited_anti_freeze = false;
-                                    if self.config.mode == ClickMode::MaxAntiFreeze {
-                                        self.config.mode = ClickMode::TargetCps;
+                                if !is_interval {
+                                    if ui
+                                        .add(
+                                            egui::Slider::new(&mut self.config.target_cps, 1..=2500)
+                                                .logarithmic(true)
+                                                .show_value(false),
+                                        )
+                                        .changed()
+                                    {
+                                        self.config.profile_name = "Custom".to_string();
+                                        changed = true;
                                     }
-                                    changed = true;
                                 }
 
                                 ui.horizontal_wrapped(|ui| {
@@ -1143,7 +1452,7 @@ impl eframe::App for HyperClickApp {
                                     changed |= ui
                                         .checkbox(
                                             &mut self.config.gaussian_jitter_enabled,
-                                            "Human-like",
+                                            "Randomize",
                                         )
                                         .changed();
                                 });
@@ -1151,8 +1460,8 @@ impl eframe::App for HyperClickApp {
                                 if self.config.gaussian_jitter_enabled {
                                     ui.horizontal_wrapped(|ui| {
                                         ui.label(
-                                            egui::RichText::new("Jitter:")
-                                                .size(11.0_f32)
+                                            egui::RichText::new("Spread:")
+                                                .size(11.5_f32)
                                                 .color(TEXT_MUTED),
                                         );
                                         changed |= ui
@@ -1165,8 +1474,8 @@ impl eframe::App for HyperClickApp {
                                             )
                                             .changed();
                                         ui.label(
-                                            egui::RichText::new("Drift:")
-                                                .size(11.0_f32)
+                                            egui::RichText::new("Move:")
+                                                .size(11.5_f32)
                                                 .color(TEXT_MUTED),
                                         );
                                         changed |= ui
@@ -1188,10 +1497,10 @@ impl eframe::App for HyperClickApp {
                                 }
 
                                 let timing_line = if self.config.duty_cycle_pct == 0 {
-                                    format!("Tap: instant · Wait: {}", format_duration_us(wait_us))
+                                    format!("Click: instant · Pause: {}", format_duration_us(wait_us))
                                 } else {
                                     format!(
-                                        "Hold: {} · Wait: {}",
+                                        "Hold: {} · Pause: {}",
                                         format_duration_us(click_us),
                                         format_duration_us(wait_us)
                                     )
@@ -1199,29 +1508,37 @@ impl eframe::App for HyperClickApp {
                                 ui.horizontal(|ui| {
                                     ui.label(
                                         egui::RichText::new(timing_line)
-                                            .size(11.0_f32)
+                                            .size(11.5_f32)
                                             .color(TEXT_MUTED),
                                     );
-                                    if self.config.target_cps > 500 {
+                                    if !is_interval && self.config.target_cps > 500 {
                                         ui.label(
-                                            egui::RichText::new("· Above 500 CPS may lag older games")
-                                                .size(11.0_f32)
+                                            egui::RichText::new("· 500+ CPS can lag older games")
+                                                .size(11.5_f32)
                                                 .color(AMBER_ACCENT),
+                                        );
+                                    } else if self.config.duty_cycle_pct == 0
+                                        && (is_interval || self.config.target_cps <= 100)
+                                    {
+                                        ui.label(
+                                            egui::RichText::new("· raise Hold % for games")
+                                                .size(11.5_f32)
+                                                .color(TEXT_MUTED),
                                         );
                                     }
                                 });
                             }
                         });
 
-                        ui.add_space(10.0_f32);
+                        ui.add_space(8.0_f32);
 
-                        // Mouse & Spot Band
+                        // Button & Position Band
                         band_frame.show(ui, |ui| {
                             ui.set_min_width(ui.available_width());
                             ui.horizontal(|ui| {
                                 ui.label(
-                                    egui::RichText::new("Mouse & Spot")
-                                        .size(13.0_f32)
+                                    egui::RichText::new("Button & Position")
+                                        .size(13.5_f32)
                                         .strong()
                                         .color(Color32::WHITE),
                                 );
@@ -1231,7 +1548,7 @@ impl eframe::App for HyperClickApp {
                                             ui,
                                             "Single",
                                             self.config.click_type == ClickType::Single,
-                                            48.0_f32,
+                                            44.0_f32,
                                         )
                                         .clicked()
                                         {
@@ -1242,7 +1559,7 @@ impl eframe::App for HyperClickApp {
                                             ui,
                                             "Double",
                                             self.config.click_type == ClickType::Double,
-                                            52.0_f32,
+                                            48.0_f32,
                                         )
                                         .clicked()
                                         {
@@ -1251,9 +1568,20 @@ impl eframe::App for HyperClickApp {
                                         }
                                         if seg_button(
                                             ui,
-                                            "Hold Down",
+                                            "Triple",
+                                            self.config.click_type == ClickType::Triple,
+                                            44.0_f32,
+                                        )
+                                        .clicked()
+                                        {
+                                            self.config.click_type = ClickType::Triple;
+                                            changed = true;
+                                        }
+                                        if seg_button(
+                                            ui,
+                                            "Hold",
                                             self.config.click_type == ClickType::Hold,
-                                            68.0_f32,
+                                            42.0_f32,
                                         )
                                         .clicked()
                                         {
@@ -1271,30 +1599,30 @@ impl eframe::App for HyperClickApp {
                                 ui.add_space(10.0_f32);
                                 ui.vertical(|ui| {
                                     let btn_name = match self.config.button {
-                                        ClickButton::Left => "Left Button",
-                                        ClickButton::Middle => "Middle Button",
-                                        ClickButton::Right => "Right Button",
-                                        ClickButton::X1 => "Side X1",
-                                        ClickButton::X2 => "Side X2",
+                                        ClickButton::Left => "Left",
+                                        ClickButton::Middle => "Middle",
+                                        ClickButton::Right => "Right",
+                                        ClickButton::X1 => "Side 1",
+                                        ClickButton::X2 => "Side 2",
                                     };
                                     ui.horizontal(|ui| {
                                         ui.label(
                                             egui::RichText::new("Button:")
-                                                .size(11.0_f32)
+                                                .size(11.5_f32)
                                                 .color(TEXT_MUTED),
                                         );
                                         ui.label(
                                             egui::RichText::new(btn_name)
-                                                .size(11.5_f32)
+                                                .size(12.0_f32)
                                                 .strong()
                                                 .color(CYAN_ACCENT),
                                         );
                                     });
 
-                                    ui.add_space(3.0_f32);
+                                    ui.add_space(2.0_f32);
                                     ui.label(
-                                        egui::RichText::new("Where to click")
-                                            .size(11.0_f32)
+                                        egui::RichText::new("Position")
+                                            .size(11.5_f32)
                                             .color(TEXT_MUTED),
                                     );
                                     ui.horizontal_wrapped(|ui| {
@@ -1369,7 +1697,7 @@ impl eframe::App for HyperClickApp {
                                                     "{} spots",
                                                     self.config.waypoints.len()
                                                 ))
-                                                .size(11.0_f32)
+                                                .size(11.5_f32)
                                                 .color(CYAN_ACCENT),
                                             );
                                             if !self.config.waypoints.is_empty()
@@ -1382,7 +1710,7 @@ impl eframe::App for HyperClickApp {
                                         if !self.config.waypoints.is_empty() {
                                             let mut remove_idx: Option<usize> = None;
                                             egui::ScrollArea::vertical()
-                                                .max_height(60.0_f32)
+                                                .max_height(56.0_f32)
                                                 .show(ui, |ui| {
                                                     for (idx, wp) in
                                                         self.config.waypoints.iter().enumerate()
@@ -1396,7 +1724,7 @@ impl eframe::App for HyperClickApp {
                                                                     wp.y
                                                                 ))
                                                                 .monospace()
-                                                                .size(11.0_f32),
+                                                                .size(11.5_f32),
                                                             );
                                                             if ui.small_button("×").clicked() {
                                                                 remove_idx = Some(idx);
@@ -1411,9 +1739,30 @@ impl eframe::App for HyperClickApp {
                                         }
                                     }
 
+                                    if self.config.position_mode != PositionMode::Cursor {
+                                        ui.horizontal_wrapped(|ui| {
+                                            changed |= ui
+                                                .checkbox(
+                                                    &mut self.config.tween_move_enabled,
+                                                    "Smooth glide",
+                                                )
+                                                .changed();
+                                            changed |= ui
+                                                .add_enabled(
+                                                    self.config.tween_move_enabled,
+                                                    egui::DragValue::new(
+                                                        &mut self.config.tween_duration_ms,
+                                                    )
+                                                    .range(15..=400)
+                                                    .suffix(" ms"),
+                                                )
+                                                .changed();
+                                        });
+                                    }
+
                                     let mut bg_mode = self.config.mode == ClickMode::BackgroundHwnd;
                                     if ui
-                                        .checkbox(&mut bg_mode, "Click in background window")
+                                        .checkbox(&mut bg_mode, "Click inside background window")
                                         .changed()
                                     {
                                         self.config.mode = if bg_mode {
@@ -1439,12 +1788,12 @@ impl eframe::App for HyperClickApp {
                             });
                         });
 
-                        ui.add_space(10.0_f32);
-                        section_divider(ui);
                         ui.add_space(8.0_f32);
+                        section_divider(ui);
+                        ui.add_space(6.0_f32);
 
-                        // Flat Bottom Limits & App Actions
-                        ui.horizontal(|ui| {
+                        // Bottom Limits & App Preferences
+                        ui.horizontal_wrapped(|ui| {
                             changed |= ui
                                 .checkbox(&mut self.config.click_limit_enabled, "Stop after")
                                 .changed();
@@ -1457,25 +1806,50 @@ impl eframe::App for HyperClickApp {
                                 )
                                 .changed();
 
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui
-                                    .checkbox(&mut self.config.always_on_top, "Keep on top")
-                                    .changed()
-                                {
-                                    let level = if self.config.always_on_top {
-                                        egui::WindowLevel::AlwaysOnTop
-                                    } else {
-                                        egui::WindowLevel::Normal
-                                    };
-                                    ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(level));
-                                    changed = true;
-                                }
-                            });
+                            ui.add_space(4.0_f32);
+
+                            changed |= ui
+                                .checkbox(&mut self.config.time_limit_enabled, "Time limit")
+                                .changed();
+                            changed |= ui
+                                .add_enabled(
+                                    self.config.time_limit_enabled,
+                                    egui::DragValue::new(&mut self.config.time_limit_secs)
+                                        .range(1..=86_400)
+                                        .suffix(" s"),
+                                )
+                                .changed();
+
+                            ui.add_space(4.0_f32);
+                            ui.label(
+                                egui::RichText::new("Delay:")
+                                    .size(12.0_f32)
+                                    .color(TEXT_MUTED),
+                            );
+                            changed |= ui
+                                .add(
+                                    egui::DragValue::new(&mut self.config.start_delay_secs)
+                                        .range(0..=60)
+                                        .suffix(" s"),
+                                )
+                                .changed();
                         });
 
                         ui.horizontal_wrapped(|ui| {
                             if ui
-                                .checkbox(&mut self.config.run_on_startup, "Start with Windows")
+                                .checkbox(&mut self.config.always_on_top, "Always on top")
+                                .changed()
+                            {
+                                let level = if self.config.always_on_top {
+                                    egui::WindowLevel::AlwaysOnTop
+                                } else {
+                                    egui::WindowLevel::Normal
+                                };
+                                ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(level));
+                                changed = true;
+                            }
+                            if ui
+                                .checkbox(&mut self.config.run_on_startup, "Launch with Windows")
                                 .changed()
                             {
                                 set_run_on_startup(self.config.run_on_startup);
@@ -1484,16 +1858,32 @@ impl eframe::App for HyperClickApp {
                             changed |= ui
                                 .checkbox(
                                     &mut self.config.minimize_to_tray,
-                                    "Close (X) hides to tray",
+                                    "Minimize to tray on close",
                                 )
                                 .changed();
                         });
 
                         ui.add_space(4.0_f32);
                         ui.horizontal(|ui| {
-                            if ui.button("Updates").clicked() {
+                            let update_btn_text = match &pending_release {
+                                Some(tag) => format!("Update v{tag}"),
+                                None => "Updates".to_string(),
+                            };
+                            let update_btn = if pending_release.is_some() {
+                                egui::Button::new(
+                                    egui::RichText::new(update_btn_text)
+                                        .strong()
+                                        .color(BG_OBSIDIAN),
+                                )
+                                .fill(CYAN_ACCENT)
+                                .stroke(Stroke::NONE)
+                            } else {
+                                egui::Button::new(update_btn_text)
+                            };
+                            if ui.add(update_btn).clicked() {
                                 self.show_updates = true;
                             }
+
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 if ui
                                     .add(
@@ -1512,8 +1902,8 @@ impl eframe::App for HyperClickApp {
                                 }
                                 if ui
                                     .add(
-                                        egui::Button::new("Hide to Tray")
-                                            .min_size(Vec2::new(96.0_f32, 24.0_f32)),
+                                        egui::Button::new("Minimize to Tray")
+                                            .min_size(Vec2::new(112.0_f32, 24.0_f32)),
                                     )
                                     .clicked()
                                 {
@@ -1530,15 +1920,15 @@ impl eframe::App for HyperClickApp {
                 .default_width(360.0_f32)
                 .show(ctx, |ui| {
                     ui.label(
-                        egui::RichText::new("Only click while one of these windows is focused:")
-                            .size(11.5_f32)
+                        egui::RichText::new("Click only while one of these windows is focused:")
+                            .size(12.0_f32)
                             .color(TEXT_MUTED),
                     );
                     ui.horizontal(|ui| {
                         ui.add(
                             egui::TextEdit::singleline(&mut self.app_search_query)
-                                .hint_text("Search open windows...")
-                                .desired_width(180.0_f32),
+                                .hint_text("Filter open windows...")
+                                .desired_width(190.0_f32),
                         );
                         if ui.button("Refresh").clicked() {
                             self.open_apps_cache = enumerate_open_apps();
@@ -1577,26 +1967,34 @@ impl eframe::App for HyperClickApp {
         if self.show_updates {
             egui::Window::new("Updates (GitHub / Local)")
                 .open(&mut self.show_updates)
+                .default_width(440.0_f32)
                 .resizable(false)
                 .show(ctx, |ui| {
-                    ui.set_min_width(380.0_f32);
+                    ui.set_min_width(430.0_f32);
                     let busy = self.update_in_progress.load(Ordering::Acquire);
-                    ui.label(
-                        egui::RichText::new(concat!(
-                            "v",
-                            env!("CARGO_PKG_VERSION"),
-                            " · Checks only when you click a button"
-                        ))
-                        .small()
-                        .color(TEXT_MUTED),
-                    );
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new(concat!("Version ", env!("CARGO_PKG_VERSION")))
+                                .size(11.5_f32)
+                                .color(TEXT_MUTED),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            changed |= ui
+                                .checkbox(
+                                    &mut self.config.auto_check_updates,
+                                    "Auto-recheck every 15m",
+                                )
+                                .changed();
+                        });
+                    });
                     ui.add_space(4.0_f32);
 
                     ui.label(egui::RichText::new("GitHub Releases").strong());
                     ui.horizontal(|ui| {
                         ui.label("Repo:");
                         changed |= ui
-                            .add(
+                            .add_sized(
+                                [ui.available_width(), 24.0_f32],
                                 egui::TextEdit::singleline(&mut self.config.github_repo)
                                     .hint_text("dayukas/hyperclick"),
                             )
@@ -1604,7 +2002,8 @@ impl eframe::App for HyperClickApp {
                     });
                     ui.horizontal(|ui| {
                         ui.label("Token:");
-                        ui.add(
+                        ui.add_sized(
+                            [ui.available_width(), 24.0_f32],
                             egui::TextEdit::singleline(&mut self.github_token)
                                 .password(true)
                                 .hint_text("Optional token for private repo"),
@@ -1620,9 +2019,11 @@ impl eframe::App for HyperClickApp {
                             .add_enabled(!busy, egui::Button::new("Check for Updates"))
                             .clicked()
                         {
+                            self.last_update_check = Instant::now();
                             Self::start_github_release_action(
-                                self.config.github_repo.clone(),
+                                self.effective_github_repo(),
                                 self.github_token.clone(),
+                                false,
                                 false,
                                 self.update_in_progress.clone(),
                                 self.available_release_tag.clone(),
@@ -1633,16 +2034,17 @@ impl eframe::App for HyperClickApp {
                         }
                         let install_lbl = match &pending_tag {
                             Some(tag) => format!("Install v{tag}"),
-                            None => "Download & Install Release".to_string(),
+                            None => "Download & Install".to_string(),
                         };
                         if ui
                             .add_enabled(!busy, egui::Button::new(install_lbl))
                             .clicked()
                         {
                             Self::start_github_release_action(
-                                self.config.github_repo.clone(),
+                                self.effective_github_repo(),
                                 self.github_token.clone(),
                                 true,
+                                false,
                                 self.update_in_progress.clone(),
                                 self.available_release_tag.clone(),
                                 self.update_status.clone(),
@@ -1655,7 +2057,8 @@ impl eframe::App for HyperClickApp {
                     ui.separator();
                     ui.label(egui::RichText::new("Local Git Pull & Rebuild").strong());
                     changed |= ui
-                        .add(
+                        .add_sized(
+                            [ui.available_width(), 24.0_f32],
                             egui::TextEdit::singleline(&mut self.config.source_dir)
                                 .hint_text(r"C:\path\to\hyperclick"),
                         )
@@ -1699,9 +2102,15 @@ impl eframe::App for HyperClickApp {
                     });
 
                     ui.separator();
-                    ui.label(egui::RichText::new("Swap Local .exe").strong());
+                    ui.label(egui::RichText::new("Replace Binary (.exe)").strong());
                     ui.horizontal(|ui| {
-                        ui.text_edit_singleline(&mut self.local_exe_path);
+                        let btn_reserve = 118.0_f32;
+                        let field_w = (ui.available_width() - btn_reserve).max(160.0_f32);
+                        ui.add_sized(
+                            [field_w, 24.0_f32],
+                            egui::TextEdit::singleline(&mut self.local_exe_path)
+                                .hint_text(r"C:\path\to\hyperclick.exe"),
+                        );
                         if ui.button("Swap & Relaunch").clicked() {
                             Self::apply_local_exe_swap(
                                 self.local_exe_path.clone(),
@@ -1722,17 +2131,31 @@ impl eframe::App for HyperClickApp {
 
         if changed {
             self.atomic_cfg.publish(&self.config);
-            if self.config.unlimited_anti_freeze || self.config.mode == ClickMode::MaxAntiFreeze {
-                wake_unlimited_worker();
-            }
-            update_hook_binding(
+            wake_workers();
+            let hook_sig = (
                 self.config.hotkey_vk,
                 self.config.hotkey_is_mouse,
                 self.config.trigger_mode,
                 self.config.esc_failsafe,
                 self.config.button.vk_code(),
             );
-            let _ = self.config.save_toml("hyperclick.toml");
+            if hook_sig != self.last_hook_sig {
+                self.last_hook_sig = hook_sig;
+                update_hook_binding(
+                    self.config.hotkey_vk,
+                    self.config.hotkey_is_mouse,
+                    self.config.trigger_mode,
+                    self.config.esc_failsafe,
+                    self.config.button.vk_code(),
+                );
+            }
+            self.pending_save_at = Some(Instant::now() + Duration::from_millis(350));
+        }
+
+        if let Some(save_due) = self.pending_save_at {
+            if Instant::now() >= save_due {
+                self.flush_pending_save();
+            }
         }
 
         if !self.hidden_in_tray.load(Ordering::Acquire) {
@@ -1741,17 +2164,20 @@ impl eframe::App for HyperClickApp {
                 || self.picking_coord
                 || self.update_in_progress.load(Ordering::Acquire)
             {
-                ctx.request_repaint_after(std::time::Duration::from_millis(50));
+                ctx.request_repaint_after(Duration::from_millis(100));
+            } else if self.pending_save_at.is_some() {
+                ctx.request_repaint_after(Duration::from_millis(200));
             } else {
-                ctx.request_repaint_after(std::time::Duration::from_millis(400));
+                ctx.request_repaint_after(Duration::from_secs(30));
             }
         }
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.flush_pending_save();
         set_clicker_active(false);
         self.shutdown.store(true, Ordering::Release);
-        wake_unlimited_worker();
+        wake_workers();
         shutdown_hooks();
         self._tray = None;
     }

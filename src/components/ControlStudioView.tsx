@@ -73,9 +73,17 @@ export function ControlStudioView({
       computeClickWaitUs(
         config.targetCps,
         config.dutyCyclePct,
-        config.unlimitedAntiFreeze
+        config.unlimitedAntiFreeze,
+        config.intervalMode,
+        config.intervalMs
       ),
-    [config.targetCps, config.dutyCyclePct, config.unlimitedAntiFreeze]
+    [
+      config.targetCps,
+      config.dutyCyclePct,
+      config.unlimitedAntiFreeze,
+      config.intervalMode,
+      config.intervalMs,
+    ]
   );
 
   const estimatedNativeCps = useMemo(
@@ -192,11 +200,14 @@ export function ControlStudioView({
       setTestClicks((prev) => Math.max(1, prev));
       return;
     }
-    const pulseMultiplier =
-      (config.unlimitedAntiFreeze ? 4 : 1) * (config.clickType === 'double' ? 2 : 1);
+    const clickMultiplier =
+      config.clickType === 'triple' ? 3 : config.clickType === 'double' ? 2 : 1;
+    const pulseMultiplier = (config.unlimitedAntiFreeze ? 4 : 1) * clickMultiplier;
     const intervalMs = config.unlimitedAntiFreeze
       ? 16
-      : Math.max(16, Math.round(1000 / Math.min(config.targetCps, 60)));
+      : config.intervalMode
+        ? Math.max(50, config.intervalMs)
+        : Math.max(16, Math.round(1000 / Math.min(config.targetCps, 60)));
 
     const id = window.setInterval(() => {
       const now = performance.now();
@@ -215,6 +226,8 @@ export function ControlStudioView({
   }, [
     testRunning,
     config.targetCps,
+    config.intervalMode,
+    config.intervalMs,
     config.unlimitedAntiFreeze,
     config.clickType,
     config.clickLimitEnabled,
@@ -226,8 +239,9 @@ export function ControlStudioView({
     if (testTimestamps.length < 2) return testTimestamps.length;
     const span = testTimestamps[testTimestamps.length - 1] - testTimestamps[0];
     if (span <= 0) return testTimestamps.length;
-    const multiplier =
-      (config.unlimitedAntiFreeze ? 4 : 1) * (config.clickType === 'double' ? 2 : 1);
+    const clickMultiplier =
+      config.clickType === 'triple' ? 3 : config.clickType === 'double' ? 2 : 1;
+    const multiplier = (config.unlimitedAntiFreeze ? 4 : 1) * clickMultiplier;
     return Number((((testTimestamps.length - 1) / span) * 1000 * multiplier).toFixed(1));
   }, [testTimestamps, config.unlimitedAntiFreeze, config.clickType, testRunning]);
 
@@ -247,7 +261,8 @@ export function ControlStudioView({
 
   const handleManualArenaClick = () => {
     const now = performance.now();
-    const increment = config.clickType === 'double' ? 2 : 1;
+    const increment =
+      config.clickType === 'triple' ? 3 : config.clickType === 'double' ? 2 : 1;
     setTestClicks((prev) => {
       const next = prev + increment;
       if (config.clickLimitEnabled && next >= config.clickLimitCount) {
@@ -483,84 +498,167 @@ export function ControlStudioView({
                 ? 'HOLD DOWN'
                 : config.unlimitedAntiFreeze
                   ? `MAX SPEED · ${config.batchSize}x (${estimatedNativeCps} est.)`
-                  : `${config.targetCps} CPS`}
+                  : config.intervalMode
+                    ? config.intervalMs < 1000
+                      ? `Every ${config.intervalMs} ms`
+                      : `Every ${(config.intervalMs / 1000).toFixed(1)} s`
+                    : `${config.targetCps} CPS`}
             </span>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-12 items-end">
-            <div className="sm:col-span-4">
-              <label htmlFor="studio-cps-input" className="block text-xs font-medium text-zinc-400">
-                Clicks per second
-              </label>
-              <input
-                id="studio-cps-input"
-                type="number"
-                min={1}
-                max={10000}
-                disabled={config.unlimitedAntiFreeze}
-                value={config.targetCps}
-                onChange={(e) => {
-                  const nextCps = Math.max(1, Math.min(10000, Number(e.target.value) || 1));
-                  onChange((prev) => ({
-                    ...prev,
-                    targetCps: nextCps,
-                  }));
-                }}
-                className="mt-1.5 w-full rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2 font-mono text-sm tabular-nums text-white disabled:opacity-40"
-              />
-            </div>
-
-            <div className="space-y-2 sm:col-span-8">
-              <div className="flex flex-wrap items-center gap-1.5">
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                className="grid grid-cols-3 gap-1 rounded-lg border border-zinc-800 bg-[#09090b] p-1"
+                role="group"
+                aria-label="Speed mode"
+              >
                 <button
                   type="button"
                   onClick={() =>
                     onChange((prev) => ({
                       ...prev,
-                      unlimitedAntiFreeze: !prev.unlimitedAntiFreeze,
-                      mode: !prev.unlimitedAntiFreeze ? 'max_antifreeze' : 'target_cps',
-                      batchSize: !prev.unlimitedAntiFreeze
-                        ? Math.max(4, prev.batchSize || 32)
-                        : 32,
+                      intervalMode: false,
+                      unlimitedAntiFreeze: false,
+                      mode: prev.mode === 'max_antifreeze' ? 'target_cps' : prev.mode,
                     }))
                   }
-                  className={`rounded-md border px-2.5 py-1 text-xs font-semibold transition-colors ${
-                    config.unlimitedAntiFreeze
-                      ? 'border-cyan-400 bg-cyan-400 text-zinc-950'
-                      : 'border-zinc-800 bg-[#09090b] text-zinc-300 hover:text-white'
+                  className={`rounded-md px-3 py-1 text-xs font-semibold transition-colors ${
+                    !config.unlimitedAntiFreeze && !config.intervalMode
+                      ? 'bg-cyan-400 text-zinc-950'
+                      : 'text-zinc-400 hover:text-white'
                   }`}
                 >
-                  Unlimited
+                  CPS
                 </button>
-                {quickCpsPresets.map((cpsVal) => (
-                  <button
-                    key={cpsVal}
-                    type="button"
-                    onClick={() =>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChange((prev) => ({
+                      ...prev,
+                      intervalMode: true,
+                      unlimitedAntiFreeze: false,
+                      mode: prev.mode === 'max_antifreeze' ? 'target_cps' : prev.mode,
+                    }))
+                  }
+                  className={`rounded-md px-3 py-1 text-xs font-semibold transition-colors ${
+                    !config.unlimitedAntiFreeze && config.intervalMode
+                      ? 'bg-cyan-400 text-zinc-950'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  Every
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChange((prev) => ({
+                      ...prev,
+                      unlimitedAntiFreeze: true,
+                      intervalMode: false,
+                      mode: prev.mode === 'background_hwnd' ? 'background_hwnd' : 'max_antifreeze',
+                      batchSize: Math.max(4, prev.batchSize || 32),
+                    }))
+                  }
+                  className={`rounded-md px-3 py-1 text-xs font-semibold transition-colors ${
+                    config.unlimitedAntiFreeze
+                      ? 'bg-cyan-400 text-zinc-950'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  Max
+                </button>
+              </div>
+
+              {config.intervalMode && !config.unlimitedAntiFreeze && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <input
+                    aria-label="Interval seconds"
+                    type="number"
+                    min={0.05}
+                    max={3600}
+                    step={0.1}
+                    value={Number((config.intervalMs / 1000).toFixed(2))}
+                    onChange={(e) => {
+                      const secs = Math.max(0.05, Math.min(3600, Number(e.target.value) || 0.05));
                       onChange((prev) => ({
                         ...prev,
-                        unlimitedAntiFreeze: false,
-                        mode: prev.mode === 'max_antifreeze' ? 'target_cps' : prev.mode,
-                        targetCps: cpsVal,
-                      }))
-                    }
-                    className={`rounded-md border px-2.5 py-1 font-mono text-xs tabular-nums transition-colors ${
-                      !config.unlimitedAntiFreeze && config.targetCps === cpsVal
-                        ? 'border-cyan-500 bg-cyan-950/40 text-cyan-300'
-                        : 'border-zinc-800 bg-[#09090b] text-zinc-400 hover:text-white'
-                    }`}
-                  >
-                    {cpsVal}
-                  </button>
-                ))}
-              </div>
+                        intervalMs: Math.round(secs * 1000),
+                      }));
+                    }}
+                    className="w-24 rounded-lg border border-zinc-800 bg-[#09090b] px-2.5 py-1.5 text-right font-mono text-xs tabular-nums text-white"
+                  />
+                  <span className="text-xs text-zinc-400">s</span>
+                  {[500, 5000, 30000, 60000].map((ms) => (
+                    <button
+                      key={ms}
+                      type="button"
+                      onClick={() =>
+                        onChange((prev) => ({
+                          ...prev,
+                          intervalMs: ms,
+                        }))
+                      }
+                      className={`rounded-md border px-2 py-1 font-mono text-xs transition-colors ${
+                        config.intervalMs === ms
+                          ? 'border-cyan-500 bg-cyan-950/40 text-cyan-300'
+                          : 'border-zinc-800 bg-[#09090b] text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      {ms < 1000 ? `${ms / 1000}s` : `${ms / 1000}s`}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {!config.intervalMode && !config.unlimitedAntiFreeze && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <input
+                    id="studio-cps-input"
+                    aria-label="Clicks per second"
+                    type="number"
+                    min={1}
+                    max={10000}
+                    value={config.targetCps}
+                    onChange={(e) => {
+                      const nextCps = Math.max(1, Math.min(10000, Number(e.target.value) || 1));
+                      onChange((prev) => ({
+                        ...prev,
+                        targetCps: nextCps,
+                      }));
+                    }}
+                    className="w-24 rounded-lg border border-zinc-800 bg-[#09090b] px-2.5 py-1.5 text-right font-mono text-xs tabular-nums text-white"
+                  />
+                  {quickCpsPresets.map((cpsVal) => (
+                    <button
+                      key={cpsVal}
+                      type="button"
+                      onClick={() =>
+                        onChange((prev) => ({
+                          ...prev,
+                          targetCps: cpsVal,
+                        }))
+                      }
+                      className={`rounded-md border px-2.5 py-1 font-mono text-xs tabular-nums transition-colors ${
+                        config.targetCps === cpsVal
+                          ? 'border-cyan-500 bg-cyan-950/40 text-cyan-300'
+                          : 'border-zinc-800 bg-[#09090b] text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      {cpsVal}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {!config.intervalMode && !config.unlimitedAntiFreeze && (
               <input
                 aria-label="Target CPS slider"
                 type="range"
                 min={1}
                 max={2500}
                 step={1}
-                disabled={config.unlimitedAntiFreeze}
                 value={Math.min(2500, config.targetCps)}
                 onChange={(e) => {
                   const nextCps = Number(e.target.value);
@@ -569,9 +667,9 @@ export function ControlStudioView({
                     targetCps: nextCps,
                   }));
                 }}
-                className="w-full accent-cyan-400 disabled:opacity-40"
+                className="w-full accent-cyan-400"
               />
-            </div>
+            )}
           </div>
 
           {config.unlimitedAntiFreeze ? (
@@ -732,11 +830,11 @@ export function ControlStudioView({
           <div className="flex items-center justify-between border-b border-zinc-800/80 pb-3">
             <h2 className="font-display text-base font-semibold text-white">Mouse &amp; Spot</h2>
             <div
-              className="grid grid-cols-3 gap-1 rounded-md border border-zinc-800 bg-[#09090b] p-0.5"
+              className="grid grid-cols-4 gap-1 rounded-md border border-zinc-800 bg-[#09090b] p-0.5"
               role="group"
               aria-label="Click type"
             >
-              {(['single', 'double', 'hold'] as ClickType[]).map((ct) => (
+              {(['single', 'double', 'triple', 'hold'] as ClickType[]).map((ct) => (
                 <button
                   key={ct}
                   type="button"
@@ -752,7 +850,7 @@ export function ControlStudioView({
                       : 'text-zinc-400 hover:text-white'
                   }`}
                 >
-                  {ct === 'hold' ? 'Hold Down' : ct}
+                  {ct === 'hold' ? 'Hold' : ct}
                 </button>
               ))}
             </div>
@@ -938,6 +1036,46 @@ export function ControlStudioView({
                   </div>
                 )}
 
+                {config.positionMode !== 'cursor' && (
+                  <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-300">
+                    <label className="flex cursor-pointer items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={config.tweenMoveEnabled}
+                        onChange={(e) =>
+                          onChange((prev) => ({
+                            ...prev,
+                            tweenMoveEnabled: e.target.checked,
+                          }))
+                        }
+                        className="h-3.5 w-3.5 accent-cyan-400"
+                      />
+                      <span>Smooth glide</span>
+                    </label>
+                    <label className="flex items-center gap-1.5">
+                      <input
+                        type="number"
+                        aria-label="Smooth glide duration ms"
+                        min={15}
+                        max={400}
+                        disabled={!config.tweenMoveEnabled}
+                        value={config.tweenDurationMs}
+                        onChange={(e) =>
+                          onChange((prev) => ({
+                            ...prev,
+                            tweenDurationMs: Math.max(
+                              15,
+                              Math.min(400, Number(e.target.value) || 80)
+                            ),
+                          }))
+                        }
+                        className="w-16 rounded border border-zinc-800 bg-[#09090b] px-2 py-1 text-right font-mono tabular-nums text-white disabled:opacity-40"
+                      />
+                      <span className="text-zinc-400">ms</span>
+                    </label>
+                  </div>
+                )}
+
                 <label className="flex cursor-pointer items-center gap-2 text-xs text-zinc-300">
                   <input
                     type="checkbox"
@@ -985,22 +1123,21 @@ export function ControlStudioView({
             </h2>
 
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <label className="flex cursor-pointer items-center gap-2.5 text-sm text-zinc-200">
-                <input
-                  type="checkbox"
-                  checked={config.clickLimitEnabled}
-                  onChange={(e) =>
-                    onChange((prev) => ({
-                      ...prev,
-                      clickLimitEnabled: e.target.checked,
-                    }))
-                  }
-                  className="h-4 w-4 accent-cyan-400"
-                />
-                <span>Stop after</span>
-              </label>
-
               <div className="flex items-center gap-2">
+                <label className="flex cursor-pointer items-center gap-2 text-sm text-zinc-200">
+                  <input
+                    type="checkbox"
+                    checked={config.clickLimitEnabled}
+                    onChange={(e) =>
+                      onChange((prev) => ({
+                        ...prev,
+                        clickLimitEnabled: e.target.checked,
+                      }))
+                    }
+                    className="h-4 w-4 accent-cyan-400"
+                  />
+                  <span>Stop after</span>
+                </label>
                 <input
                   type="number"
                   aria-label="Maximum click count"
@@ -1014,9 +1151,30 @@ export function ControlStudioView({
                       clickLimitCount: Math.max(1, Number(e.target.value) || 1),
                     }))
                   }
-                  className="w-32 rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-1.5 text-right font-mono text-sm tabular-nums text-white disabled:opacity-40"
+                  className="w-24 rounded-lg border border-zinc-800 bg-[#09090b] px-2.5 py-1 text-right font-mono text-xs tabular-nums text-white disabled:opacity-40"
                 />
                 <span className="text-xs text-zinc-400">clicks</span>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <label htmlFor="studio-start-delay" className="text-xs text-zinc-400">
+                  Start delay
+                </label>
+                <input
+                  id="studio-start-delay"
+                  type="number"
+                  min={0}
+                  max={60}
+                  value={config.startDelaySecs}
+                  onChange={(e) =>
+                    onChange((prev) => ({
+                      ...prev,
+                      startDelaySecs: Math.max(0, Math.min(60, Number(e.target.value) || 0)),
+                    }))
+                  }
+                  className="w-16 rounded-lg border border-zinc-800 bg-[#09090b] px-2.5 py-1 text-right font-mono text-xs tabular-nums text-white"
+                />
+                <span className="text-xs text-zinc-400">s</span>
               </div>
             </div>
 

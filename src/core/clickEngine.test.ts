@@ -34,6 +34,11 @@ test('computeClickWaitUs calculates microsecond duty cycle split accurately', ()
   const unlimited = computeClickWaitUs(1000, 0, true);
   assert.equal(unlimited.clickUs, 0);
   assert.equal(unlimited.waitUs, 0);
+
+  const every5s = computeClickWaitUs(1000, 50, false, true, 5000);
+  assert.equal(every5s.periodUs, 5_000_000);
+  assert.equal(every5s.clickUs, 250_000);
+  assert.equal(every5s.waitUs, 4_750_000);
 });
 
 test('Gaussian and log-normal humanization + spatial micro-jitter remain bounded around target', () => {
@@ -75,6 +80,15 @@ test('estimateDeliveredCps scales cleanly for single, double, hold, and unlimite
       unlimitedAntiFreeze: true,
       batchSize: 8,
     }) >= 30000
+  );
+  assert.equal(
+    estimateDeliveredCps({
+      ...DEFAULT_HYPERCLICK_CONFIG,
+      intervalMode: true,
+      intervalMs: 5000,
+      clickType: 'single',
+    }),
+    0.2
   );
 });
 
