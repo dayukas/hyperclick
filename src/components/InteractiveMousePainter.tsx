@@ -19,28 +19,74 @@ export const InteractiveMousePainter = memo(function InteractiveMousePainter({
   return (
     <div className="flex items-center justify-center">
       <svg
-        viewBox="0 0 180 224"
-        className="h-44 w-36 select-none"
+        viewBox="0 0 180 228"
+        className="h-44 w-36 select-none drop-shadow-[0_14px_24px_rgba(0,0,0,0.65)]"
         role="group"
         aria-label="Interactive mouse button diagram"
       >
-        {/* Ergonomic Tapered Shell */}
+        <defs>
+          <linearGradient id="hc-shell-grad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#181820" />
+            <stop offset="55%" stopColor="#101015" />
+            <stop offset="100%" stopColor="#0a0a0e" />
+          </linearGradient>
+          <linearGradient id="hc-paddle-idle" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#20202a" />
+            <stop offset="100%" stopColor="#14141b" />
+          </linearGradient>
+        </defs>
+
+        {/* Ground Pad Shadow */}
+        <ellipse cx="94" cy="213" rx="48" ry="8" fill="#040406" opacity="0.85" />
+
+        {/* Ergonomic Hourglass Outer Shell */}
         <path
-          d="M 32 70 C 32 30, 54 14, 90 14 C 126 14, 148 30, 148 70 L 146 154 C 145 192, 122 212, 90 212 C 58 212, 35 192, 34 154 C 31 128, 30 98, 32 70 Z"
-          fill="#09090b"
-          stroke="#27272a"
-          strokeWidth="1.75"
+          d="M 94 13 C 122 13, 146 25, 148 64 C 149 85, 143 102, 143 122 C 143 144, 148 164, 143 185 C 137 204, 118 214, 94 214 C 70 214, 51 204, 45 185 C 40 164, 45 144, 45 122 C 45 102, 39 85, 40 64 C 42 25, 66 13, 94 13 Z"
+          fill="url(#hc-shell-grad)"
+          stroke="#2c2c38"
+          strokeWidth="1.6"
         />
 
-        {/* Palm Bridge Seam */}
+        {/* Subtle Top Rim Highlight */}
         <path
-          d="M 35 97 Q 90 104 145 97"
+          d="M 52 24 C 66 17, 122 17, 136 24"
           fill="none"
-          stroke="#27272a"
-          strokeWidth="1.25"
+          stroke="#3b3b4a"
+          strokeWidth="1"
+          strokeLinecap="round"
         />
 
-        {/* Left Click Button */}
+        {/* Sculpted Palm Deck & Y-Seam */}
+        <path
+          d="M 43 99 Q 64 106 81 97 L 81 86 Q 94 92 107 86 L 107 97 Q 124 106 145 99"
+          fill="none"
+          stroke="#272732"
+          strokeWidth="1.25"
+          strokeLinecap="round"
+        />
+
+        {/* Recessed Wheel Bay */}
+        <rect
+          x="80"
+          y="25"
+          width="28"
+          height="62"
+          rx="12"
+          fill="#07070a"
+          stroke="#22222c"
+          strokeWidth="1"
+        />
+
+        {/* Subtle Tail LED Accent */}
+        <path
+          d="M 74 198 Q 94 203 114 198"
+          fill="none"
+          stroke="#0e7490"
+          strokeWidth="2.2"
+          strokeLinecap="round"
+        />
+
+        {/* Left Click Paddle */}
         <g
           role="button"
           tabIndex={0}
@@ -56,17 +102,17 @@ export const InteractiveMousePainter = memo(function InteractiveMousePainter({
           className="cursor-pointer focus:outline-none"
         >
           <path
-            d="M 37 68 C 37 35, 55 20, 84 19 L 84 91 Q 59 95 37 90 Z"
-            fill={isLeft ? '#22d3ee' : '#141418'}
-            stroke={isLeft ? '#a5f3fc' : '#3f3f46'}
-            strokeWidth="1.5"
+            d="M 45 63 C 46 31, 63 19, 86 19 L 86 27 C 81 29, 79 34, 79 42 L 79 72 C 79 81, 81 86, 86 88 L 86 94 Q 63 100 44 93 C 43 83, 44 73, 45 63 Z"
+            fill={isLeft ? '#22d3ee' : 'url(#hc-paddle-idle)'}
+            stroke={isLeft ? '#a5f3fc' : '#3a3a48'}
+            strokeWidth="1.4"
           />
           <text
-            x="59"
-            y="60"
+            x="63"
+            y="63"
             textAnchor="middle"
-            fill={isLeft ? '#09090b' : '#a1a1aa'}
-            fontSize="11"
+            fill={isLeft ? '#09090b' : '#b4b4c0'}
+            fontSize="11.5"
             fontFamily="JetBrains Mono, monospace"
             fontWeight="700"
           >
@@ -74,7 +120,7 @@ export const InteractiveMousePainter = memo(function InteractiveMousePainter({
           </text>
         </g>
 
-        {/* Right Click Button */}
+        {/* Right Click Paddle */}
         <g
           role="button"
           tabIndex={0}
@@ -90,17 +136,17 @@ export const InteractiveMousePainter = memo(function InteractiveMousePainter({
           className="cursor-pointer focus:outline-none"
         >
           <path
-            d="M 96 19 C 125 20, 143 35, 143 68 L 143 90 Q 121 95 96 91 Z"
-            fill={isRight ? '#22d3ee' : '#141418'}
-            stroke={isRight ? '#a5f3fc' : '#3f3f46'}
-            strokeWidth="1.5"
+            d="M 102 19 C 125 19, 142 31, 143 63 C 144 73, 145 83, 144 93 Q 125 100 102 94 L 102 88 C 107 86, 109 81, 109 72 L 109 42 C 109 34, 107 29, 102 27 Z"
+            fill={isRight ? '#22d3ee' : 'url(#hc-paddle-idle)'}
+            stroke={isRight ? '#a5f3fc' : '#3a3a48'}
+            strokeWidth="1.4"
           />
           <text
-            x="121"
-            y="60"
+            x="125"
+            y="63"
             textAnchor="middle"
-            fill={isRight ? '#09090b' : '#a1a1aa'}
-            fontSize="11"
+            fill={isRight ? '#09090b' : '#b4b4c0'}
+            fontSize="11.5"
             fontFamily="JetBrains Mono, monospace"
             fontWeight="700"
           >
@@ -108,7 +154,7 @@ export const InteractiveMousePainter = memo(function InteractiveMousePainter({
           </text>
         </g>
 
-        {/* Middle Scroll Wheel */}
+        {/* Knurled Scroll Wheel (Middle Click) */}
         <g
           role="button"
           tabIndex={0}
@@ -124,45 +170,37 @@ export const InteractiveMousePainter = memo(function InteractiveMousePainter({
           className="cursor-pointer focus:outline-none"
         >
           <rect
-            x="81"
-            y="29"
-            width="18"
+            x="86"
+            y="32"
+            width="16"
             height="46"
-            rx="7"
-            fill={isMiddle ? '#22d3ee' : '#18181b'}
-            stroke={isMiddle ? '#a5f3fc' : '#52525b'}
-            strokeWidth="1.5"
+            rx="6"
+            fill={isMiddle ? '#22d3ee' : '#1b1b24'}
+            stroke={isMiddle ? '#a5f3fc' : '#4a4a5a'}
+            strokeWidth="1.4"
           />
-          <line
-            x1="86"
-            y1="42"
-            x2="94"
-            y2="42"
-            stroke={isMiddle ? '#09090b' : '#71717a'}
-            strokeWidth="1.5"
-            strokeLinecap="round"
-          />
-          <line
-            x1="86"
-            y1="52"
-            x2="94"
-            y2="52"
-            stroke={isMiddle ? '#09090b' : '#71717a'}
-            strokeWidth="1.5"
-            strokeLinecap="round"
-          />
-          <line
-            x1="86"
-            y1="62"
-            x2="94"
-            y2="62"
-            stroke={isMiddle ? '#09090b' : '#71717a'}
-            strokeWidth="1.5"
-            strokeLinecap="round"
-          />
+          {[41, 48, 55, 62, 69].map((ry) => (
+            <line
+              key={ry}
+              x1="89.5"
+              y1={ry}
+              x2="98.5"
+              y2={ry}
+              stroke={isMiddle ? '#09090b' : '#646476'}
+              strokeWidth="1.4"
+              strokeLinecap="round"
+            />
+          ))}
         </g>
 
-        {/* Side Thumb Button X2 */}
+        {/* Flush Left-Flank Thumb Shelf + Side Buttons X2 & X1 */}
+        <path
+          d="M 41 96 C 34 106, 33 145, 42 158"
+          fill="none"
+          stroke="#272734"
+          strokeWidth="1.2"
+        />
+
         <g
           role="button"
           tabIndex={0}
@@ -177,22 +215,18 @@ export const InteractiveMousePainter = memo(function InteractiveMousePainter({
           }}
           className="cursor-pointer focus:outline-none"
         >
-          <rect
-            x="18"
-            y="98"
-            width="14"
-            height="28"
-            rx="4"
-            fill={isX2 ? '#22d3ee' : '#18181b'}
-            stroke={isX2 ? '#a5f3fc' : '#3f3f46'}
-            strokeWidth="1.5"
+          <path
+            d="M 35 101 L 43 99 L 43 125 L 34 123 C 33 115, 33 108, 35 101 Z"
+            fill={isX2 ? '#22d3ee' : '#191922'}
+            stroke={isX2 ? '#a5f3fc' : '#3e3e4d'}
+            strokeWidth="1.3"
           />
           <text
-            x="25"
-            y="116"
+            x="38.5"
+            y="115.5"
             textAnchor="middle"
             fill={isX2 ? '#09090b' : '#a1a1aa'}
-            fontSize="9"
+            fontSize="8.5"
             fontFamily="JetBrains Mono, monospace"
             fontWeight="700"
           >
@@ -200,7 +234,6 @@ export const InteractiveMousePainter = memo(function InteractiveMousePainter({
           </text>
         </g>
 
-        {/* Side Thumb Button X1 */}
         <g
           role="button"
           tabIndex={0}
@@ -215,22 +248,18 @@ export const InteractiveMousePainter = memo(function InteractiveMousePainter({
           }}
           className="cursor-pointer focus:outline-none"
         >
-          <rect
-            x="18"
-            y="132"
-            width="14"
-            height="28"
-            rx="4"
-            fill={isX1 ? '#22d3ee' : '#18181b'}
-            stroke={isX1 ? '#a5f3fc' : '#3f3f46'}
-            strokeWidth="1.5"
+          <path
+            d="M 34 129 L 43 129 L 43 155 L 36 153 C 34 146, 33 137, 34 129 Z"
+            fill={isX1 ? '#22d3ee' : '#191922'}
+            stroke={isX1 ? '#a5f3fc' : '#3e3e4d'}
+            strokeWidth="1.3"
           />
           <text
-            x="25"
-            y="150"
+            x="38.5"
+            y="145.5"
             textAnchor="middle"
             fill={isX1 ? '#09090b' : '#a1a1aa'}
-            fontSize="9"
+            fontSize="8.5"
             fontFamily="JetBrains Mono, monospace"
             fontWeight="700"
           >

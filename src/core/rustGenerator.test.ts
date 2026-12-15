@@ -222,7 +222,7 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
   assert.ok(mainRs.includes('.with_icon('));
   assert.ok(mainRs.includes('config.esc_failsafe'));
   assert.ok(mainRs.includes('config.button.vk_code()'));
-  assert.ok(mainRs.includes('520.0_f32, 680.0_f32'));
+  assert.ok(mainRs.includes('540.0_f32, 740.0_f32'));
 
   const uiRs = files.find((f) => f.path === 'src/ui.rs')!.content;
   assert.ok(uiRs.includes('Color32::from_rgb(9, 9, 11)'));

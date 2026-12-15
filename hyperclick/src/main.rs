@@ -38,8 +38,8 @@ fn main() -> eframe::Result<()> {
     let icon_rgba = tray::build_app_icon_rgba(32, [34, 211, 238]);
     let native_options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
-            .with_inner_size([520.0_f32, 680.0_f32])
-            .with_min_inner_size([480.0_f32, 580.0_f32])
+            .with_inner_size([540.0_f32, 740.0_f32])
+            .with_min_inner_size([500.0_f32, 650.0_f32])
             .with_icon(eframe::egui::IconData {
                 rgba: icon_rgba,
                 width: 32,

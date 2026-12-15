@@ -28,18 +28,20 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const AUTO_RECHECK_INTERVAL: Duration = Duration::from_secs(15 * 60);
 
 const BG_OBSIDIAN: Color32 = Color32::from_rgb(9, 9, 11);
-const BG_SURFACE: Color32 = Color32::from_rgb(16, 16, 20);
-const BG_CONTROL: Color32 = Color32::from_rgb(24, 24, 30);
-const BG_CONTROL_HOVER: Color32 = Color32::from_rgb(35, 35, 44);
-const BORDER_HAIRLINE: Color32 = Color32::from_rgb(34, 34, 42);
-const BORDER_CONTROL: Color32 = Color32::from_rgb(66, 66, 78);
+const BG_SURFACE: Color32 = Color32::from_rgb(16, 16, 21);
+const BG_WELL: Color32 = Color32::from_rgb(11, 11, 15);
+const BG_CONTROL: Color32 = Color32::from_rgb(24, 24, 31);
+const BG_CONTROL_HOVER: Color32 = Color32::from_rgb(35, 36, 46);
+const BORDER_HAIRLINE: Color32 = Color32::from_rgb(36, 36, 46);
+const BORDER_CONTROL: Color32 = Color32::from_rgb(60, 62, 76);
 const CYAN_ACCENT: Color32 = Color32::from_rgb(34, 211, 238);
-const CYAN_DEEP_FILL: Color32 = Color32::from_rgb(8, 51, 68);
+const CYAN_DEEP_FILL: Color32 = Color32::from_rgb(12, 74, 96);
 const CRIMSON_ACCENT: Color32 = Color32::from_rgb(225, 29, 72);
 const EMERALD_ACCENT: Color32 = Color32::from_rgb(16, 185, 129);
 const AMBER_ACCENT: Color32 = Color32::from_rgb(245, 158, 11);
-const TEXT_PRIMARY: Color32 = Color32::from_rgb(244, 244, 245);
-const TEXT_MUTED: Color32 = Color32::from_rgb(148, 154, 166);
+const TEXT_PRIMARY: Color32 = Color32::from_rgb(244, 244, 246);
+const TEXT_SECONDARY: Color32 = Color32::from_rgb(208, 211, 220);
+const TEXT_MUTED: Color32 = Color32::from_rgb(142, 148, 162);
 
 fn configure_native_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
@@ -109,11 +111,18 @@ fn draw_brand_logo(ui: &mut egui::Ui, active: bool) {
     let p = ui.painter_at(rect);
     let accent = if active { EMERALD_ACCENT } else { CYAN_ACCENT };
 
-    p.rect_filled(rect, Rounding::same(8.0_f32), Color32::from_rgb(14, 14, 19));
+    p.rect_filled(rect, Rounding::same(8.0_f32), Color32::from_rgb(14, 15, 20));
     p.rect_stroke(
         rect,
         Rounding::same(8.0_f32),
-        Stroke::new(1.2_f32, if active { EMERALD_ACCENT } else { Color32::from_rgb(44, 44, 56) }),
+        Stroke::new(
+            1.2_f32,
+            if active {
+                EMERALD_ACCENT
+            } else {
+                Color32::from_rgb(46, 48, 60)
+            },
+        ),
     );
 
     let pt = |nx: f32, ny: f32| {
@@ -144,7 +153,7 @@ fn draw_brand_logo(ui: &mut egui::Ui, active: bool) {
 }
 
 fn seg_button(ui: &mut egui::Ui, label: &str, active: bool, min_w: f32) -> egui::Response {
-    let text_color = if active { BG_OBSIDIAN } else { TEXT_PRIMARY };
+    let text_color = if active { BG_OBSIDIAN } else { TEXT_SECONDARY };
     let fill = if active { CYAN_ACCENT } else { Color32::TRANSPARENT };
     ui.add(
         egui::Button::new(
@@ -162,7 +171,7 @@ fn seg_button(ui: &mut egui::Ui, label: &str, active: bool, min_w: f32) -> egui:
 
 fn seg_track(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::none()
-        .fill(BG_OBSIDIAN)
+        .fill(BG_WELL)
         .stroke(Stroke::new(1.0_f32, BORDER_HAIRLINE))
         .rounding(Rounding::same(7.0_f32))
         .inner_margin(2.5_f32)
@@ -174,10 +183,210 @@ fn seg_track(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui)) {
         });
 }
 
-fn section_divider(ui: &mut egui::Ui) {
-    let rect = ui.allocate_space(Vec2::new(ui.available_width(), 1.0_f32)).1;
-    ui.painter()
-        .line_segment([rect.left_center(), rect.right_center()], Stroke::new(1.0_f32, BORDER_HAIRLINE));
+/// Crisp rounded-square checkbox with custom vector checkmark (avoids circular default egui ticks).
+fn clean_check(ui: &mut egui::Ui, checked: &mut bool, label: &str) -> bool {
+    let mut toggled = false;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0_f32;
+        let (box_rect, box_resp) =
+            ui.allocate_exact_size(Vec2::splat(15.0_f32), Sense::click());
+        let label_resp = ui.add(
+            egui::Label::new(
+                egui::RichText::new(label)
+                    .size(12.5_f32)
+                    .color(if *checked { TEXT_PRIMARY } else { TEXT_SECONDARY }),
+            )
+            .selectable(false)
+            .sense(Sense::click()),
+        );
+        let hovered = box_resp.hovered() || label_resp.hovered();
+        if box_resp.clicked() || label_resp.clicked() {
+            *checked = !*checked;
+            toggled = true;
+        }
+        let p = ui.painter_at(box_rect.expand(1.0_f32));
+        let fill = if *checked {
+            CYAN_ACCENT
+        } else if hovered {
+            Color32::from_rgb(28, 30, 38)
+        } else {
+            BG_WELL
+        };
+        let stroke = if *checked {
+            Stroke::new(1.0_f32, Color32::from_rgb(103, 232, 249))
+        } else if hovered {
+            Stroke::new(1.0_f32, CYAN_ACCENT)
+        } else {
+            Stroke::new(1.0_f32, BORDER_CONTROL)
+        };
+        p.rect_filled(box_rect, Rounding::same(4.0_f32), fill);
+        p.rect_stroke(box_rect, Rounding::same(4.0_f32), stroke);
+        if *checked {
+            let p1 = Pos2::new(box_rect.left() + 3.4_f32, box_rect.top() + 7.7_f32);
+            let p2 = Pos2::new(box_rect.left() + 6.3_f32, box_rect.top() + 10.6_f32);
+            let p3 = Pos2::new(box_rect.left() + 11.7_f32, box_rect.top() + 4.6_f32);
+            let tick_stroke = Stroke::new(1.9_f32, BG_OBSIDIAN);
+            p.line_segment([p1, p2], tick_stroke);
+            p.line_segment([p2, p3], tick_stroke);
+        }
+    });
+    toggled
+}
+
+/// Sleek slim-rail slider with precision thumb (replaces oversized default circle sliders).
+fn sleek_norm_slider(ui: &mut egui::Ui, norm: &mut f32, width: f32) -> bool {
+    let desired = Vec2::new(width.max(70.0_f32), 18.0_f32);
+    let (rect, resp) = ui.allocate_exact_size(desired, Sense::click_and_drag());
+    let mut changed = false;
+    let pad_x = 6.0_f32;
+    let left_x = rect.left() + pad_x;
+    let right_x = rect.right() - pad_x;
+    let span = (right_x - left_x).max(1.0_f32);
+
+    if (resp.clicked() || resp.dragged()) && resp.interact_pointer_pos().is_some() {
+        if let Some(pos) = resp.interact_pointer_pos() {
+            let next = ((pos.x - left_x) / span).clamp(0.0_f32, 1.0_f32);
+            if (next - *norm).abs() > 0.0005_f32 {
+                *norm = next;
+                changed = true;
+            }
+        }
+    }
+
+    let t = norm.clamp(0.0_f32, 1.0_f32);
+    let cy = rect.center().y;
+    let thumb_x = left_x + span * t;
+    let rail = Rect::from_min_max(
+        Pos2::new(left_x, cy - 2.5_f32),
+        Pos2::new(right_x, cy + 2.5_f32),
+    );
+    let active_rail = Rect::from_min_max(
+        Pos2::new(left_x, cy - 2.5_f32),
+        Pos2::new(thumb_x.max(left_x + 2.0_f32), cy + 2.5_f32),
+    );
+    let p = ui.painter_at(rect.expand(2.0_f32));
+    p.rect_filled(rail, Rounding::same(2.5_f32), BG_WELL);
+    p.rect_stroke(rail, Rounding::same(2.5_f32), Stroke::new(1.0_f32, BORDER_HAIRLINE));
+    if thumb_x > left_x + 1.0_f32 {
+        p.rect_filled(active_rail, Rounding::same(2.5_f32), CYAN_ACCENT);
+    }
+
+    let hot = resp.hovered() || resp.dragged();
+    let thumb_r = if hot { 6.2_f32 } else { 5.2_f32 };
+    let thumb_center = Pos2::new(thumb_x, cy);
+    p.circle_filled(thumb_center, thumb_r, Color32::WHITE);
+    p.circle_stroke(
+        thumb_center,
+        thumb_r,
+        Stroke::new(if hot { 2.0_f32 } else { 1.6_f32 }, CYAN_ACCENT),
+    );
+    changed
+}
+
+fn sleek_cps_slider(ui: &mut egui::Ui, cps: &mut u32, width: f32) -> bool {
+    let max_ln = 2500.0_f64.ln();
+    let mut norm = ((*cps).clamp(1, 2500) as f64).ln() as f32 / (max_ln as f32);
+    if sleek_norm_slider(ui, &mut norm, width) {
+        let next = 2500.0_f64.powf(norm as f64).round().clamp(1.0, 2500.0) as u32;
+        if next != *cps {
+            *cps = next;
+            return true;
+        }
+    }
+    false
+}
+
+fn sleek_pct_slider(ui: &mut egui::Ui, pct: &mut u8, width: f32) -> bool {
+    let mut norm = ((*pct).min(100) as f32) / 100.0_f32;
+    if sleek_norm_slider(ui, &mut norm, width) {
+        let next = (norm * 100.0_f32).round().clamp(0.0_f32, 100.0_f32) as u8;
+        if next != *pct {
+            *pct = next;
+            return true;
+        }
+    }
+    false
+}
+
+fn sleek_batch_slider(ui: &mut egui::Ui, batch: &mut usize, width: f32) -> bool {
+    let mut norm = (((*batch).clamp(1, 64) - 1) as f32) / 63.0_f32;
+    if sleek_norm_slider(ui, &mut norm, width) {
+        let next = (1.0_f32 + norm * 63.0_f32).round().clamp(1.0_f32, 64.0_f32) as usize;
+        if next != *batch {
+            *batch = next;
+            return true;
+        }
+    }
+    false
+}
+
+fn sample_cubic_into(
+    out: &mut Vec<Pos2>,
+    p0: Pos2,
+    p1: Pos2,
+    p2: Pos2,
+    p3: Pos2,
+    steps: usize,
+) {
+    for i in 1..=steps {
+        let t = (i as f32) / (steps as f32);
+        let u = 1.0_f32 - t;
+        let x = u * u * u * p0.x
+            + 3.0_f32 * u * u * t * p1.x
+            + 3.0_f32 * u * t * t * p2.x
+            + t * t * t * p3.x;
+        let y = u * u * u * p0.y
+            + 3.0_f32 * u * u * t * p1.y
+            + 3.0_f32 * u * t * t * p2.y
+            + t * t * t * p3.y;
+        out.push(Pos2::new(x, y));
+    }
+}
+
+fn fill_star_poly(
+    painter: &egui::Painter,
+    pts: &[Pos2],
+    center: Pos2,
+    fill: Color32,
+    stroke: Stroke,
+) {
+    if pts.len() < 3 {
+        return;
+    }
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(center, fill);
+    for &p in pts {
+        mesh.colored_vertex(p, fill);
+    }
+    let n = pts.len() as u32;
+    for i in 0..n {
+        let next = if i + 1 < n { i + 1 } else { 0 };
+        mesh.add_triangle(0, 1 + i, 1 + next);
+    }
+    painter.add(Shape::mesh(mesh));
+    if stroke != Stroke::NONE {
+        painter.add(Shape::closed_line(pts.to_vec(), stroke));
+    }
+}
+
+fn point_in_poly(pt: Pos2, poly: &[Pos2]) -> bool {
+    let n = poly.len();
+    if n < 3 {
+        return false;
+    }
+    let mut inside = false;
+    let mut j = n - 1;
+    for i in 0..n {
+        let pi = poly[i];
+        let pj = poly[j];
+        if ((pi.y > pt.y) != (pj.y > pt.y))
+            && (pt.x < (pj.x - pi.x) * (pt.y - pi.y) / (pj.y - pi.y + 1e-6) + pi.x)
+        {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
 }
 
 pub struct HyperClickApp {
@@ -726,154 +935,405 @@ impl HyperClickApp {
 
     fn draw_interactive_mouse(ui: &mut egui::Ui, selected: &mut ClickButton) -> bool {
         let mut changed = false;
-        let desired_size = Vec2::new(124.0_f32, 134.0_f32);
+        let desired_size = Vec2::new(132.0_f32, 166.0_f32);
         let (rect, response) = ui.allocate_exact_size(desired_size, Sense::click());
-        let painter = ui.painter_at(rect);
+        let p = ui.painter_at(rect.expand(4.0_f32));
         let hover_pos = response.hover_pos();
 
-        let body = rect.shrink2(Vec2::new(14.0_f32, 4.0_f32));
-        let shell_rounding = Rounding {
-            nw: 34.0_f32,
-            ne: 34.0_f32,
-            sw: 44.0_f32,
-            se: 44.0_f32,
+        let pt = |u: f32, v: f32| {
+            Pos2::new(
+                rect.left() + rect.width() * u,
+                rect.top() + rect.height() * v,
+            )
         };
-        painter.rect_filled(body, shell_rounding, Color32::from_rgb(11, 11, 14));
-        painter.rect_stroke(
-            body,
-            shell_rounding,
-            Stroke::new(1.2_f32, Color32::from_rgb(52, 52, 64)),
+
+        // Soft ground shadow beneath palm
+        let mut shadow_pts = Vec::with_capacity(24);
+        for i in 0..24 {
+            let ang = (i as f32) * std::f32::consts::TAU / 24.0_f32;
+            shadow_pts.push(pt(
+                0.52_f32 + 0.29_f32 * ang.cos(),
+                0.915_f32 + 0.045_f32 * ang.sin(),
+            ));
+        }
+        fill_star_poly(
+            &p,
+            &shadow_pts,
+            pt(0.52_f32, 0.915_f32),
+            Color32::from_rgba_unmultiplied(0, 0, 0, 140),
+            Stroke::NONE,
         );
 
-        let left_rect = Rect::from_min_max(
-            Pos2::new(body.left() + 5.0_f32, body.top() + 5.0_f32),
-            Pos2::new(body.center().x - 9.0_f32, body.top() + 52.0_f32),
+        // Sculpted hourglass gaming mouse shell
+        let mut shell_pts = Vec::with_capacity(56);
+        shell_pts.push(pt(0.52_f32, 0.055_f32));
+        sample_cubic_into(
+            &mut shell_pts,
+            pt(0.52_f32, 0.055_f32),
+            pt(0.71_f32, 0.055_f32),
+            pt(0.84_f32, 0.115_f32),
+            pt(0.85_f32, 0.28_f32),
+            10,
         );
-        let mid_rect = Rect::from_min_max(
-            Pos2::new(body.center().x - 7.0_f32, body.top() + 12.0_f32),
-            Pos2::new(body.center().x + 7.0_f32, body.top() + 47.0_f32),
+        sample_cubic_into(
+            &mut shell_pts,
+            pt(0.85_f32, 0.28_f32),
+            pt(0.86_f32, 0.39_f32),
+            pt(0.81_f32, 0.48_f32),
+            pt(0.815_f32, 0.56_f32),
+            8,
         );
-        let right_rect = Rect::from_min_max(
-            Pos2::new(body.center().x + 9.0_f32, body.top() + 5.0_f32),
-            Pos2::new(body.right() - 5.0_f32, body.top() + 52.0_f32),
+        sample_cubic_into(
+            &mut shell_pts,
+            pt(0.815_f32, 0.56_f32),
+            pt(0.82_f32, 0.67_f32),
+            pt(0.86_f32, 0.76_f32),
+            pt(0.81_f32, 0.855_f32),
+            8,
         );
-        let x2_rect = Rect::from_min_max(
-            Pos2::new(body.left() - 6.0_f32, body.top() + 51.0_f32),
-            Pos2::new(body.left() + 6.0_f32, body.top() + 72.0_f32),
+        sample_cubic_into(
+            &mut shell_pts,
+            pt(0.81_f32, 0.855_f32),
+            pt(0.76_f32, 0.925_f32),
+            pt(0.65_f32, 0.955_f32),
+            pt(0.52_f32, 0.955_f32),
+            8,
         );
-        let x1_rect = Rect::from_min_max(
-            Pos2::new(body.left() - 6.0_f32, body.top() + 75.0_f32),
-            Pos2::new(body.left() + 6.0_f32, body.top() + 96.0_f32),
+        sample_cubic_into(
+            &mut shell_pts,
+            pt(0.52_f32, 0.955_f32),
+            pt(0.39_f32, 0.955_f32),
+            pt(0.28_f32, 0.925_f32),
+            pt(0.23_f32, 0.855_f32),
+            8,
+        );
+        sample_cubic_into(
+            &mut shell_pts,
+            pt(0.23_f32, 0.855_f32),
+            pt(0.18_f32, 0.76_f32),
+            pt(0.22_f32, 0.67_f32),
+            pt(0.225_f32, 0.56_f32),
+            8,
+        );
+        sample_cubic_into(
+            &mut shell_pts,
+            pt(0.225_f32, 0.56_f32),
+            pt(0.23_f32, 0.48_f32),
+            pt(0.18_f32, 0.39_f32),
+            pt(0.19_f32, 0.28_f32),
+            8,
+        );
+        sample_cubic_into(
+            &mut shell_pts,
+            pt(0.19_f32, 0.28_f32),
+            pt(0.20_f32, 0.115_f32),
+            pt(0.33_f32, 0.055_f32),
+            pt(0.52_f32, 0.055_f32),
+            10,
         );
 
-        painter.line_segment(
-            [
-                Pos2::new(body.left() + 8.0_f32, body.top() + 57.0_f32),
-                Pos2::new(body.right() - 6.0_f32, body.top() + 57.0_f32),
-            ],
-            Stroke::new(1.0_f32, Color32::from_rgb(34, 34, 42)),
+        fill_star_poly(
+            &p,
+            &shell_pts,
+            pt(0.52_f32, 0.53_f32),
+            Color32::from_rgb(15, 16, 22),
+            Stroke::new(1.4_f32, Color32::from_rgb(48, 50, 64)),
         );
 
-        let regions = [
-            (
-                left_rect,
-                ClickButton::Left,
-                Rounding {
-                    nw: 26.0_f32,
-                    ne: 5.0_f32,
-                    sw: 6.0_f32,
-                    se: 6.0_f32,
-                },
-                "L",
-                10.5_f32,
-            ),
-            (
-                mid_rect,
-                ClickButton::Middle,
-                Rounding::same(6.0_f32),
-                "",
-                9.0_f32,
-            ),
-            (
-                right_rect,
-                ClickButton::Right,
-                Rounding {
-                    nw: 5.0_f32,
-                    ne: 26.0_f32,
-                    sw: 6.0_f32,
-                    se: 6.0_f32,
-                },
-                "R",
-                10.5_f32,
-            ),
-            (
-                x2_rect,
-                ClickButton::X2,
-                Rounding::same(3.5_f32),
-                "2",
-                8.5_f32,
-            ),
-            (
-                x1_rect,
-                ClickButton::X1,
-                Rounding::same(3.5_f32),
-                "1",
-                8.5_f32,
-            ),
+        // Subtle inner rim highlight across top crown
+        let mut brow_pts = vec![pt(0.28_f32, 0.105_f32)];
+        sample_cubic_into(
+            &mut brow_pts,
+            pt(0.28_f32, 0.105_f32),
+            pt(0.40_f32, 0.072_f32),
+            pt(0.64_f32, 0.072_f32),
+            pt(0.76_f32, 0.105_f32),
+            10,
+        );
+        p.add(Shape::line(
+            brow_pts,
+            Stroke::new(1.0_f32, Color32::from_rgb(64, 68, 86)),
+        ));
+
+        // Palm deck Y-seam & subtle tail LED accent
+        let mut seam_pts = vec![pt(0.22_f32, 0.435_f32)];
+        sample_cubic_into(
+            &mut seam_pts,
+            pt(0.22_f32, 0.435_f32),
+            pt(0.34_f32, 0.465_f32),
+            pt(0.42_f32, 0.445_f32),
+            pt(0.445_f32, 0.42_f32),
+            6,
+        );
+        seam_pts.push(pt(0.445_f32, 0.385_f32));
+        sample_cubic_into(
+            &mut seam_pts,
+            pt(0.445_f32, 0.385_f32),
+            pt(0.49_f32, 0.405_f32),
+            pt(0.55_f32, 0.405_f32),
+            pt(0.595_f32, 0.385_f32),
+            4,
+        );
+        seam_pts.push(pt(0.595_f32, 0.42_f32));
+        sample_cubic_into(
+            &mut seam_pts,
+            pt(0.595_f32, 0.42_f32),
+            pt(0.62_f32, 0.445_f32),
+            pt(0.70_f32, 0.465_f32),
+            pt(0.82_f32, 0.435_f32),
+            6,
+        );
+        p.add(Shape::line(
+            seam_pts,
+            Stroke::new(1.1_f32, Color32::from_rgb(38, 40, 50)),
+        ));
+
+        let mut tail_led = vec![pt(0.40_f32, 0.885_f32)];
+        sample_cubic_into(
+            &mut tail_led,
+            pt(0.40_f32, 0.885_f32),
+            pt(0.47_f32, 0.905_f32),
+            pt(0.57_f32, 0.905_f32),
+            pt(0.64_f32, 0.885_f32),
+            8,
+        );
+        p.add(Shape::line(
+            tail_led,
+            Stroke::new(2.0_f32, Color32::from_rgb(14, 116, 144)),
+        ));
+
+        // Recessed central scroll-wheel bay
+        let bay_rect = Rect::from_min_max(pt(0.442_f32, 0.115_f32), pt(0.598_f32, 0.385_f32));
+        p.rect_filled(bay_rect, Rounding::same(9.0_f32), Color32::from_rgb(8, 8, 11));
+        p.rect_stroke(
+            bay_rect,
+            Rounding::same(9.0_f32),
+            Stroke::new(1.0_f32, Color32::from_rgb(34, 36, 46)),
+        );
+
+        // Contoured Left Click Paddle
+        let mut left_poly = vec![pt(0.225_f32, 0.28_f32)];
+        sample_cubic_into(
+            &mut left_poly,
+            pt(0.225_f32, 0.28_f32),
+            pt(0.23_f32, 0.135_f32),
+            pt(0.34_f32, 0.082_f32),
+            pt(0.472_f32, 0.082_f32),
+            9,
+        );
+        left_poly.push(pt(0.472_f32, 0.118_f32));
+        sample_cubic_into(
+            &mut left_poly,
+            pt(0.472_f32, 0.118_f32),
+            pt(0.442_f32, 0.128_f32),
+            pt(0.435_f32, 0.155_f32),
+            pt(0.435_f32, 0.195_f32),
+            4,
+        );
+        left_poly.push(pt(0.435_f32, 0.32_f32));
+        sample_cubic_into(
+            &mut left_poly,
+            pt(0.435_f32, 0.32_f32),
+            pt(0.435_f32, 0.365_f32),
+            pt(0.442_f32, 0.385_f32),
+            pt(0.468_f32, 0.398_f32),
+            4,
+        );
+        sample_cubic_into(
+            &mut left_poly,
+            pt(0.468_f32, 0.398_f32),
+            pt(0.365_f32, 0.428_f32),
+            pt(0.275_f32, 0.422_f32),
+            pt(0.22_f32, 0.402_f32),
+            6,
+        );
+        sample_cubic_into(
+            &mut left_poly,
+            pt(0.22_f32, 0.402_f32),
+            pt(0.218_f32, 0.36_f32),
+            pt(0.22_f32, 0.32_f32),
+            pt(0.225_f32, 0.28_f32),
+            4,
+        );
+
+        // Contoured Right Click Paddle
+        let mut right_poly = vec![pt(0.568_f32, 0.082_f32)];
+        sample_cubic_into(
+            &mut right_poly,
+            pt(0.568_f32, 0.082_f32),
+            pt(0.70_f32, 0.082_f32),
+            pt(0.81_f32, 0.135_f32),
+            pt(0.815_f32, 0.28_f32),
+            9,
+        );
+        sample_cubic_into(
+            &mut right_poly,
+            pt(0.815_f32, 0.28_f32),
+            pt(0.82_f32, 0.32_f32),
+            pt(0.822_f32, 0.36_f32),
+            pt(0.82_f32, 0.402_f32),
+            4,
+        );
+        sample_cubic_into(
+            &mut right_poly,
+            pt(0.82_f32, 0.402_f32),
+            pt(0.765_f32, 0.422_f32),
+            pt(0.675_f32, 0.428_f32),
+            pt(0.572_f32, 0.398_f32),
+            6,
+        );
+        sample_cubic_into(
+            &mut right_poly,
+            pt(0.572_f32, 0.398_f32),
+            pt(0.598_f32, 0.385_f32),
+            pt(0.605_f32, 0.365_f32),
+            pt(0.605_f32, 0.32_f32),
+            4,
+        );
+        right_poly.push(pt(0.605_f32, 0.195_f32));
+        sample_cubic_into(
+            &mut right_poly,
+            pt(0.605_f32, 0.195_f32),
+            pt(0.605_f32, 0.155_f32),
+            pt(0.598_f32, 0.128_f32),
+            pt(0.568_f32, 0.118_f32),
+            4,
+        );
+        right_poly.push(pt(0.568_f32, 0.082_f32));
+
+        // Knurled Scroll Wheel (Middle Click)
+        let wheel_rect = Rect::from_min_max(pt(0.474_f32, 0.152_f32), pt(0.566_f32, 0.348_f32));
+
+        // Flush Left-Flank Sculpted Thumb Buttons (X2 forward, X1 back)
+        let x2_poly = vec![
+            pt(0.155_f32, 0.445_f32),
+            pt(0.214_f32, 0.432_f32),
+            pt(0.216_f32, 0.548_f32),
+            pt(0.148_f32, 0.538_f32),
+        ];
+        let x1_poly = vec![
+            pt(0.148_f32, 0.562_f32),
+            pt(0.216_f32, 0.562_f32),
+            pt(0.214_f32, 0.678_f32),
+            pt(0.160_f32, 0.665_f32),
         ];
 
-        for (r, btn, rounding, label, font_sz) in regions {
+        let style_for = |btn: ClickButton, hovered: bool| {
             let is_sel = *selected == btn;
-            let is_hovered = hover_pos.is_some_and(|p| r.contains(p));
             let fill = if is_sel {
                 CYAN_ACCENT
-            } else if is_hovered {
-                Color32::from_rgb(30, 41, 51)
+            } else if hovered {
+                Color32::from_rgb(28, 42, 54)
             } else {
-                Color32::from_rgb(22, 22, 28)
+                Color32::from_rgb(24, 25, 33)
             };
             let stroke = if is_sel {
-                Stroke::new(1.2_f32, Color32::from_rgb(165, 243, 252))
-            } else if is_hovered {
+                Stroke::new(1.3_f32, Color32::from_rgb(165, 243, 252))
+            } else if hovered {
                 Stroke::new(1.2_f32, CYAN_ACCENT)
             } else {
-                Stroke::new(1.0_f32, Color32::from_rgb(48, 48, 58))
+                Stroke::new(1.0_f32, Color32::from_rgb(56, 58, 74))
             };
-
-            painter.rect_filled(r, rounding, fill);
-            painter.rect_stroke(r, rounding, stroke);
-            if btn == ClickButton::Middle {
-                let tick_color = if is_sel { BG_OBSIDIAN } else { TEXT_MUTED };
-                for dy in [-6.0_f32, 0.0_f32, 6.0_f32] {
-                    painter.line_segment(
-                        [
-                            Pos2::new(r.center().x - 3.5_f32, r.center().y + dy),
-                            Pos2::new(r.center().x + 3.5_f32, r.center().y + dy),
-                        ],
-                        Stroke::new(1.3_f32, tick_color),
-                    );
-                }
+            let text_col = if is_sel {
+                BG_OBSIDIAN
+            } else if hovered {
+                Color32::WHITE
             } else {
-                painter.text(
-                    r.center(),
-                    Align2::CENTER_CENTER,
-                    label,
-                    FontId::monospace(font_sz),
-                    if is_sel {
-                        BG_OBSIDIAN
-                    } else if is_hovered {
-                        Color32::WHITE
-                    } else {
-                        TEXT_MUTED
-                    },
-                );
-            }
-            if response.clicked() {
-                if let Some(pos) = response.interact_pointer_pos() {
-                    if r.contains(pos) {
-                        *selected = btn;
-                        changed = true;
-                    }
+                TEXT_SECONDARY
+            };
+            (fill, stroke, text_col)
+        };
+
+        // Draw Left Paddle
+        let l_hover = hover_pos.is_some_and(|pos| point_in_poly(pos, &left_poly));
+        let (l_fill, l_stroke, l_txt) = style_for(ClickButton::Left, l_hover);
+        fill_star_poly(&p, &left_poly, pt(0.33_f32, 0.27_f32), l_fill, l_stroke);
+        p.text(
+            pt(0.335_f32, 0.275_f32),
+            Align2::CENTER_CENTER,
+            "L",
+            FontId::monospace(11.5_f32),
+            l_txt,
+        );
+
+        // Draw Right Paddle
+        let r_hover = hover_pos.is_some_and(|pos| point_in_poly(pos, &right_poly));
+        let (r_fill, r_stroke, r_txt) = style_for(ClickButton::Right, r_hover);
+        fill_star_poly(&p, &right_poly, pt(0.71_f32, 0.27_f32), r_fill, r_stroke);
+        p.text(
+            pt(0.705_f32, 0.275_f32),
+            Align2::CENTER_CENTER,
+            "R",
+            FontId::monospace(11.5_f32),
+            r_txt,
+        );
+
+        // Draw Knurled Scroll Wheel
+        let m_hover = hover_pos.is_some_and(|pos| wheel_rect.expand(3.0_f32).contains(pos));
+        let (m_fill, m_stroke, _) = style_for(ClickButton::Middle, m_hover);
+        p.rect_filled(wheel_rect, Rounding::same(5.5_f32), m_fill);
+        p.rect_stroke(wheel_rect, Rounding::same(5.5_f32), m_stroke);
+        let rib_color = if *selected == ClickButton::Middle {
+            BG_OBSIDIAN
+        } else {
+            Color32::from_rgb(110, 114, 132)
+        };
+        for frac in [0.22_f32, 0.36_f32, 0.50_f32, 0.64_f32, 0.78_f32] {
+            let ry = wheel_rect.top() + wheel_rect.height() * frac;
+            p.line_segment(
+                [
+                    Pos2::new(wheel_rect.left() + 2.8_f32, ry),
+                    Pos2::new(wheel_rect.right() - 2.8_f32, ry),
+                ],
+                Stroke::new(1.3_f32, rib_color),
+            );
+        }
+
+        // Draw Thumb Shelf Line & Side Buttons
+        p.line_segment(
+            [pt(0.185_f32, 0.425_f32), pt(0.185_f32, 0.69_f32)],
+            Stroke::new(1.0_f32, Color32::from_rgb(38, 40, 52)),
+        );
+
+        let x2_hover = hover_pos.is_some_and(|pos| point_in_poly(pos, &x2_poly));
+        let (x2_fill, x2_stroke, x2_txt) = style_for(ClickButton::X2, x2_hover);
+        fill_star_poly(&p, &x2_poly, pt(0.183_f32, 0.49_f32), x2_fill, x2_stroke);
+        p.text(
+            pt(0.184_f32, 0.492_f32),
+            Align2::CENTER_CENTER,
+            "2",
+            FontId::monospace(9.0_f32),
+            x2_txt,
+        );
+
+        let x1_hover = hover_pos.is_some_and(|pos| point_in_poly(pos, &x1_poly));
+        let (x1_fill, x1_stroke, x1_txt) = style_for(ClickButton::X1, x1_hover);
+        fill_star_poly(&p, &x1_poly, pt(0.183_f32, 0.62_f32), x1_fill, x1_stroke);
+        p.text(
+            pt(0.184_f32, 0.620_f32),
+            Align2::CENTER_CENTER,
+            "1",
+            FontId::monospace(9.0_f32),
+            x1_txt,
+        );
+
+        if response.clicked() {
+            if let Some(pos) = response.interact_pointer_pos() {
+                if wheel_rect.expand(3.0_f32).contains(pos) {
+                    *selected = ClickButton::Middle;
+                    changed = true;
+                } else if point_in_poly(pos, &left_poly) {
+                    *selected = ClickButton::Left;
+                    changed = true;
+                } else if point_in_poly(pos, &right_poly) {
+                    *selected = ClickButton::Right;
+                    changed = true;
+                } else if point_in_poly(pos, &x2_poly) {
+                    *selected = ClickButton::X2;
+                    changed = true;
+                } else if point_in_poly(pos, &x1_poly) {
+                    *selected = ClickButton::X1;
+                    changed = true;
                 }
             }
         }
@@ -994,21 +1454,29 @@ impl eframe::App for HyperClickApp {
 
         let band_frame = egui::Frame::none()
             .fill(BG_SURFACE)
-            .stroke(Stroke::NONE)
+            .stroke(Stroke::new(1.0_f32, BORDER_HAIRLINE))
             .rounding(Rounding::same(10.0_f32))
-            .inner_margin(12.0_f32);
+            .inner_margin(10.0_f32);
 
-        egui::CentralPanel::default()
-            .frame(egui::Frame::none().fill(BG_OBSIDIAN).inner_margin(14.0_f32))
+        egui::TopBottomPanel::top("hc_header")
+            .frame(
+                egui::Frame::none()
+                    .fill(BG_OBSIDIAN)
+                    .inner_margin(egui::Margin {
+                        left: 14.0_f32,
+                        right: 14.0_f32,
+                        top: 10.0_f32,
+                        bottom: 10.0_f32,
+                    }),
+            )
             .show(ctx, |ui| {
-                // Ambient active bar
                 if active {
                     let bar = ui.allocate_space(Vec2::new(ui.available_width(), 2.0_f32)).1;
-                    ui.painter().rect_filled(bar, Rounding::same(1.0_f32), EMERALD_ACCENT);
+                    ui.painter()
+                        .rect_filled(bar, Rounding::same(1.0_f32), EMERALD_ACCENT);
                     ui.add_space(6.0_f32);
                 }
 
-                // Pinned Header: Custom Brand Logo + Live Readout + Primary Action
                 ui.horizontal(|ui| {
                     draw_brand_logo(ui, active);
                     ui.add_space(4.0_f32);
@@ -1018,7 +1486,7 @@ impl eframe::App for HyperClickApp {
                         ui.horizontal(|ui| {
                             ui.label(
                                 egui::RichText::new("HyperClick")
-                                    .size(18.5_f32)
+                                    .size(18.0_f32)
                                     .strong()
                                     .color(Color32::WHITE),
                             );
@@ -1123,9 +1591,79 @@ impl eframe::App for HyperClickApp {
                         "Target window requires Administrator privileges.",
                     );
                 }
+            });
 
-                ui.add_space(10.0_f32);
+        egui::TopBottomPanel::bottom("hc_footer")
+            .frame(
+                egui::Frame::none()
+                    .fill(BG_OBSIDIAN)
+                    .inner_margin(egui::Margin {
+                        left: 14.0_f32,
+                        right: 14.0_f32,
+                        top: 8.0_f32,
+                        bottom: 10.0_f32,
+                    }),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    let update_btn_text = match &pending_release {
+                        Some(tag) => format!("Update v{tag}"),
+                        None => "Updates".to_string(),
+                    };
+                    let update_btn = if pending_release.is_some() {
+                        egui::Button::new(
+                            egui::RichText::new(update_btn_text)
+                                .strong()
+                                .color(BG_OBSIDIAN),
+                        )
+                        .fill(CYAN_ACCENT)
+                        .stroke(Stroke::NONE)
+                        .min_size(Vec2::new(86.0_f32, 26.0_f32))
+                    } else {
+                        egui::Button::new(update_btn_text)
+                            .min_size(Vec2::new(80.0_f32, 26.0_f32))
+                    };
+                    if ui.add(update_btn).clicked() {
+                        self.show_updates = true;
+                    }
 
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    egui::RichText::new("Exit")
+                                        .strong()
+                                        .color(Color32::from_rgb(251, 113, 133)),
+                                )
+                                .fill(Color32::from_rgb(34, 14, 21))
+                                .stroke(Stroke::new(1.0_f32, Color32::from_rgb(76, 26, 40)))
+                                .min_size(Vec2::new(56.0_f32, 26.0_f32)),
+                            )
+                            .clicked()
+                        {
+                            self.trigger_clean_exit(ctx);
+                        }
+                        if ui
+                            .add(
+                                egui::Button::new("Minimize to Tray")
+                                    .min_size(Vec2::new(118.0_f32, 26.0_f32)),
+                            )
+                            .clicked()
+                        {
+                            hide_main_window(&self.hidden_in_tray, ctx);
+                        }
+                    });
+                });
+            });
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::none().fill(BG_OBSIDIAN).inner_margin(egui::Margin {
+                left: 14.0_f32,
+                right: 14.0_f32,
+                top: 10.0_f32,
+                bottom: 8.0_f32,
+            }))
+            .show(ctx, |ui| {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
@@ -1188,60 +1726,66 @@ impl eframe::App for HyperClickApp {
                                 .fill(if self.capturing_hotkey {
                                     CYAN_DEEP_FILL
                                 } else {
-                                    BG_OBSIDIAN
+                                    BG_WELL
                                 })
                                 .stroke(Stroke::new(
                                     1.0_f32,
                                     if self.capturing_hotkey {
                                         CYAN_ACCENT
                                     } else {
-                                        BORDER_HAIRLINE
+                                        BORDER_CONTROL
                                     },
                                 ))
                                 .rounding(Rounding::same(7.0_f32))
-                                .min_size(Vec2::new(172.0_f32, 27.0_f32));
+                                .min_size(Vec2::new(178.0_f32, 27.0_f32));
 
                                 if ui.add(hotkey_btn).clicked() {
                                     self.capturing_hotkey = true;
                                     begin_hotkey_capture();
                                 }
 
-                                seg_track(ui, |ui| {
-                                    if seg_button(
-                                        ui,
-                                        "Hold",
-                                        self.config.trigger_mode == TriggerMode::Hold,
-                                        52.0_f32,
-                                    )
-                                    .clicked()
-                                    {
-                                        self.config.trigger_mode = TriggerMode::Hold;
-                                        changed = true;
-                                    }
-                                    if seg_button(
-                                        ui,
-                                        "Toggle",
-                                        self.config.trigger_mode == TriggerMode::Toggle,
-                                        58.0_f32,
-                                    )
-                                    .clicked()
-                                    {
-                                        self.config.trigger_mode = TriggerMode::Toggle;
-                                        changed = true;
-                                    }
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    seg_track(ui, |ui| {
+                                        if seg_button(
+                                            ui,
+                                            "Hold",
+                                            self.config.trigger_mode == TriggerMode::Hold,
+                                            56.0_f32,
+                                        )
+                                        .clicked()
+                                        {
+                                            self.config.trigger_mode = TriggerMode::Hold;
+                                            changed = true;
+                                        }
+                                        if seg_button(
+                                            ui,
+                                            "Toggle",
+                                            self.config.trigger_mode == TriggerMode::Toggle,
+                                            62.0_f32,
+                                        )
+                                        .clicked()
+                                        {
+                                            self.config.trigger_mode = TriggerMode::Toggle;
+                                            changed = true;
+                                        }
+                                    });
                                 });
                             });
 
+                            ui.add_space(2.0_f32);
                             ui.horizontal_wrapped(|ui| {
-                                changed |= ui
-                                    .checkbox(&mut self.config.esc_failsafe, "Stop on Esc")
-                                    .changed();
-                                changed |= ui
-                                    .checkbox(&mut self.config.corner_failsafe, "Top-left failsafe")
-                                    .changed();
-                                changed |= ui
-                                    .checkbox(&mut self.config.sound_feedback, "Click sound")
-                                    .changed();
+                                ui.spacing_mut().item_spacing.x = 14.0_f32;
+                                changed |= clean_check(ui, &mut self.config.esc_failsafe, "Stop on Esc");
+                                changed |= clean_check(
+                                    ui,
+                                    &mut self.config.corner_failsafe,
+                                    "Top-left failsafe",
+                                );
+                                changed |= clean_check(
+                                    ui,
+                                    &mut self.config.sound_feedback,
+                                    "Click sound",
+                                );
                             });
                         });
 
@@ -1411,50 +1955,68 @@ impl eframe::App for HyperClickApp {
                             });
 
                             if is_unlimited {
-                                let mut batch_u32 = self.config.batch_size.clamp(1, 64) as u32;
-                                if ui
-                                    .add(
-                                        egui::Slider::new(&mut batch_u32, 1..=64)
-                                            .text("Burst size"),
-                                    )
-                                    .changed()
-                                {
-                                    self.config.batch_size = batch_u32 as usize;
-                                    changed = true;
-                                }
-                                ui.label(
-                                    egui::RichText::new("Adaptive anti-freeze bursts (keeps mouse & Windows responsive)")
-                                        .size(11.5_f32)
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        egui::RichText::new("Burst size")
+                                            .size(12.0_f32)
+                                            .color(TEXT_SECONDARY),
+                                    );
+                                    let slider_w = (ui.available_width() - 48.0_f32).max(120.0_f32);
+                                    changed |= sleek_batch_slider(
+                                        ui,
+                                        &mut self.config.batch_size,
+                                        slider_w,
+                                    );
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "{}x",
+                                            self.config.batch_size.clamp(1, 64)
+                                        ))
+                                        .monospace()
+                                        .size(12.0_f32)
                                         .color(CYAN_ACCENT),
+                                    );
+                                });
+                                ui.label(
+                                    egui::RichText::new(
+                                        "Adaptive anti-freeze bursts (keeps mouse & Windows responsive)",
+                                    )
+                                    .size(11.5_f32)
+                                    .color(CYAN_ACCENT),
                                 );
                             } else {
                                 if !is_interval {
-                                    if ui
-                                        .add(
-                                            egui::Slider::new(&mut self.config.target_cps, 1..=2500)
-                                                .logarithmic(true)
-                                                .show_value(false),
-                                        )
-                                        .changed()
-                                    {
+                                    let full_w = ui.available_width();
+                                    if sleek_cps_slider(ui, &mut self.config.target_cps, full_w) {
                                         self.config.profile_name = "Custom".to_string();
                                         changed = true;
                                     }
                                 }
 
-                                ui.horizontal_wrapped(|ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        egui::RichText::new("Button hold %")
+                                            .size(12.0_f32)
+                                            .color(TEXT_SECONDARY),
+                                    );
+                                    let slider_w = (ui.available_width() - 178.0_f32).max(96.0_f32);
+                                    changed |= sleek_pct_slider(
+                                        ui,
+                                        &mut self.config.duty_cycle_pct,
+                                        slider_w,
+                                    );
                                     changed |= ui
                                         .add(
-                                            egui::Slider::new(&mut self.config.duty_cycle_pct, 0..=100)
-                                                .text("Button hold %"),
+                                            egui::DragValue::new(&mut self.config.duty_cycle_pct)
+                                                .range(0..=100)
+                                                .suffix("%"),
                                         )
                                         .changed();
-                                    changed |= ui
-                                        .checkbox(
-                                            &mut self.config.gaussian_jitter_enabled,
-                                            "Randomize",
-                                        )
-                                        .changed();
+                                    changed |= clean_check(
+                                        ui,
+                                        &mut self.config.gaussian_jitter_enabled,
+                                        "Randomize",
+                                    );
                                 });
 
                                 if self.config.gaussian_jitter_enabled {
@@ -1487,12 +2049,11 @@ impl eframe::App for HyperClickApp {
                                                 .suffix(" px"),
                                             )
                                             .changed();
-                                        changed |= ui
-                                            .checkbox(
-                                                &mut self.config.fatigue_pause_enabled,
-                                                "Short pauses",
-                                            )
-                                            .changed();
+                                        changed |= clean_check(
+                                            ui,
+                                            &mut self.config.fatigue_pause_enabled,
+                                            "Short pauses",
+                                        );
                                     });
                                 }
 
@@ -1592,18 +2153,19 @@ impl eframe::App for HyperClickApp {
                                 });
                             });
 
-                            ui.add_space(2.0_f32);
+                            ui.add_space(4.0_f32);
 
                             ui.horizontal(|ui| {
                                 changed |= Self::draw_interactive_mouse(ui, &mut self.config.button);
-                                ui.add_space(10.0_f32);
+                                ui.add_space(12.0_f32);
                                 ui.vertical(|ui| {
+                                    ui.spacing_mut().item_spacing.y = 5.0_f32;
                                     let btn_name = match self.config.button {
-                                        ClickButton::Left => "Left",
-                                        ClickButton::Middle => "Middle",
-                                        ClickButton::Right => "Right",
-                                        ClickButton::X1 => "Side 1",
-                                        ClickButton::X2 => "Side 2",
+                                        ClickButton::Left => "Left Click",
+                                        ClickButton::Middle => "Middle Wheel",
+                                        ClickButton::Right => "Right Click",
+                                        ClickButton::X1 => "Side 1 (Back)",
+                                        ClickButton::X2 => "Side 2 (Forward)",
                                     };
                                     ui.horizontal(|ui| {
                                         ui.label(
@@ -1613,13 +2175,12 @@ impl eframe::App for HyperClickApp {
                                         );
                                         ui.label(
                                             egui::RichText::new(btn_name)
-                                                .size(12.0_f32)
+                                                .size(12.5_f32)
                                                 .strong()
                                                 .color(CYAN_ACCENT),
                                         );
                                     });
 
-                                    ui.add_space(2.0_f32);
                                     ui.label(
                                         egui::RichText::new("Position")
                                             .size(11.5_f32)
@@ -1741,12 +2302,11 @@ impl eframe::App for HyperClickApp {
 
                                     if self.config.position_mode != PositionMode::Cursor {
                                         ui.horizontal_wrapped(|ui| {
-                                            changed |= ui
-                                                .checkbox(
-                                                    &mut self.config.tween_move_enabled,
-                                                    "Smooth glide",
-                                                )
-                                                .changed();
+                                            changed |= clean_check(
+                                                ui,
+                                                &mut self.config.tween_move_enabled,
+                                                "Smooth glide",
+                                            );
                                             changed |= ui
                                                 .add_enabled(
                                                     self.config.tween_move_enabled,
@@ -1761,10 +2321,11 @@ impl eframe::App for HyperClickApp {
                                     }
 
                                     let mut bg_mode = self.config.mode == ClickMode::BackgroundHwnd;
-                                    if ui
-                                        .checkbox(&mut bg_mode, "Click inside background window")
-                                        .changed()
-                                    {
+                                    if clean_check(
+                                        ui,
+                                        &mut bg_mode,
+                                        "Click inside background window",
+                                    ) {
                                         self.config.mode = if bg_mode {
                                             ClickMode::BackgroundHwnd
                                         } else if self.config.unlimited_anti_freeze {
@@ -1789,126 +2350,81 @@ impl eframe::App for HyperClickApp {
                         });
 
                         ui.add_space(8.0_f32);
-                        section_divider(ui);
-                        ui.add_space(6.0_f32);
 
-                        // Bottom Limits & App Preferences
-                        ui.horizontal_wrapped(|ui| {
-                            changed |= ui
-                                .checkbox(&mut self.config.click_limit_enabled, "Stop after")
-                                .changed();
-                            changed |= ui
-                                .add_enabled(
-                                    self.config.click_limit_enabled,
-                                    egui::DragValue::new(&mut self.config.click_limit_count)
-                                        .range(1..=10_000_000)
-                                        .suffix(" clicks"),
-                                )
-                                .changed();
+                        // Limits & App Preferences Card
+                        band_frame.show(ui, |ui| {
+                            ui.set_min_width(ui.available_width());
+                            ui.horizontal_wrapped(|ui| {
+                                changed |= clean_check(
+                                    ui,
+                                    &mut self.config.click_limit_enabled,
+                                    "Stop after",
+                                );
+                                changed |= ui
+                                    .add_enabled(
+                                        self.config.click_limit_enabled,
+                                        egui::DragValue::new(&mut self.config.click_limit_count)
+                                            .range(1..=10_000_000)
+                                            .suffix(" clicks"),
+                                    )
+                                    .changed();
 
-                            ui.add_space(4.0_f32);
+                                ui.add_space(4.0_f32);
 
-                            changed |= ui
-                                .checkbox(&mut self.config.time_limit_enabled, "Time limit")
-                                .changed();
-                            changed |= ui
-                                .add_enabled(
-                                    self.config.time_limit_enabled,
-                                    egui::DragValue::new(&mut self.config.time_limit_secs)
-                                        .range(1..=86_400)
-                                        .suffix(" s"),
-                                )
-                                .changed();
+                                changed |= clean_check(
+                                    ui,
+                                    &mut self.config.time_limit_enabled,
+                                    "Time limit",
+                                );
+                                changed |= ui
+                                    .add_enabled(
+                                        self.config.time_limit_enabled,
+                                        egui::DragValue::new(&mut self.config.time_limit_secs)
+                                            .range(1..=86_400)
+                                            .suffix(" s"),
+                                    )
+                                    .changed();
 
-                            ui.add_space(4.0_f32);
-                            ui.label(
-                                egui::RichText::new("Delay:")
-                                    .size(12.0_f32)
-                                    .color(TEXT_MUTED),
-                            );
-                            changed |= ui
-                                .add(
-                                    egui::DragValue::new(&mut self.config.start_delay_secs)
-                                        .range(0..=60)
-                                        .suffix(" s"),
-                                )
-                                .changed();
-                        });
+                                ui.add_space(4.0_f32);
+                                ui.label(
+                                    egui::RichText::new("Delay:")
+                                        .size(12.0_f32)
+                                        .color(TEXT_MUTED),
+                                );
+                                changed |= ui
+                                    .add(
+                                        egui::DragValue::new(&mut self.config.start_delay_secs)
+                                            .range(0..=60)
+                                            .suffix(" s"),
+                                    )
+                                    .changed();
+                            });
 
-                        ui.horizontal_wrapped(|ui| {
-                            if ui
-                                .checkbox(&mut self.config.always_on_top, "Always on top")
-                                .changed()
-                            {
-                                let level = if self.config.always_on_top {
-                                    egui::WindowLevel::AlwaysOnTop
-                                } else {
-                                    egui::WindowLevel::Normal
-                                };
-                                ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(level));
-                                changed = true;
-                            }
-                            if ui
-                                .checkbox(&mut self.config.run_on_startup, "Launch with Windows")
-                                .changed()
-                            {
-                                set_run_on_startup(self.config.run_on_startup);
-                                changed = true;
-                            }
-                            changed |= ui
-                                .checkbox(
+                            ui.add_space(2.0_f32);
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing.x = 12.0_f32;
+                                if clean_check(ui, &mut self.config.always_on_top, "Always on top") {
+                                    let level = if self.config.always_on_top {
+                                        egui::WindowLevel::AlwaysOnTop
+                                    } else {
+                                        egui::WindowLevel::Normal
+                                    };
+                                    ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(level));
+                                    changed = true;
+                                }
+                                if clean_check(
+                                    ui,
+                                    &mut self.config.run_on_startup,
+                                    "Launch with Windows",
+                                ) {
+                                    set_run_on_startup(self.config.run_on_startup);
+                                    changed = true;
+                                }
+                                changed |= clean_check(
+                                    ui,
                                     &mut self.config.minimize_to_tray,
                                     "Minimize to tray on close",
-                                )
-                                .changed();
-                        });
-
-                        ui.add_space(4.0_f32);
-                        ui.horizontal(|ui| {
-                            let update_btn_text = match &pending_release {
-                                Some(tag) => format!("Update v{tag}"),
-                                None => "Updates".to_string(),
-                            };
-                            let update_btn = if pending_release.is_some() {
-                                egui::Button::new(
-                                    egui::RichText::new(update_btn_text)
-                                        .strong()
-                                        .color(BG_OBSIDIAN),
-                                )
-                                .fill(CYAN_ACCENT)
-                                .stroke(Stroke::NONE)
-                            } else {
-                                egui::Button::new(update_btn_text)
-                            };
-                            if ui.add(update_btn).clicked() {
-                                self.show_updates = true;
-                            }
-
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui
-                                    .add(
-                                        egui::Button::new(
-                                            egui::RichText::new("Exit")
-                                                .strong()
-                                                .color(Color32::from_rgb(251, 113, 133)),
-                                        )
-                                        .fill(Color32::from_rgb(32, 14, 20))
-                                        .stroke(Stroke::NONE)
-                                        .min_size(Vec2::new(54.0_f32, 24.0_f32)),
-                                    )
-                                    .clicked()
-                                {
-                                    self.trigger_clean_exit(ctx);
-                                }
-                                if ui
-                                    .add(
-                                        egui::Button::new("Minimize to Tray")
-                                            .min_size(Vec2::new(112.0_f32, 24.0_f32)),
-                                    )
-                                    .clicked()
-                                {
-                                    hide_main_window(&self.hidden_in_tray, ctx);
-                                }
+                                );
                             });
                         });
                     });
@@ -1950,7 +2466,7 @@ impl eframe::App for HyperClickApp {
                                 continue;
                             }
                             let mut selected = self.config.selected_apps.contains(&app.display_label);
-                            if ui.checkbox(&mut selected, &app.display_label).changed() {
+                            if clean_check(ui, &mut selected, &app.display_label) {
                                 if selected {
                                     self.config.selected_apps.push(app.display_label.clone());
                                 } else {
@@ -1982,12 +2498,11 @@ impl eframe::App for HyperClickApp {
                                 .color(TEXT_MUTED),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            changed |= ui
-                                .checkbox(
-                                    &mut self.config.auto_check_updates,
-                                    "Auto-recheck every 15m",
-                                )
-                                .changed();
+                            changed |= clean_check(
+                                ui,
+                                &mut self.config.auto_check_updates,
+                                "Auto-recheck every 15m",
+                            );
                         });
                     });
                     ui.add_space(4.0_f32);
