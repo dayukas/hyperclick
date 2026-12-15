@@ -91,7 +91,7 @@ pub fn is_foreground_responsive() -> bool {
             cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
             ..Default::default()
         };
-        if GetGUIThreadInfo(0, &mut gti).as_bool() && (gti.flags.0 & GUI_INMOVESIZE.0) != 0 {
+        if GetGUIThreadInfo(0, &mut gti).is_ok() && (gti.flags.0 & GUI_INMOVESIZE.0) != 0 {
             return false;
         }
         let hwnd = GetForegroundWindow();
@@ -144,6 +144,7 @@ pub fn is_cursor_over_own_window(fixed_pos: Option<(i32, i32)>) -> bool {
     }
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct OpenAppEntry {
     pub hwnd: isize,

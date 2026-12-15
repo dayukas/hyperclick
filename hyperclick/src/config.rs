@@ -427,6 +427,7 @@ impl HyperClickConfig {
     }
 }
 
+#[allow(dead_code)]
 #[inline(always)]
 pub fn compute_click_wait_us(
     target_cps: u32,

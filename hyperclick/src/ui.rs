@@ -1915,8 +1915,9 @@ impl eframe::App for HyperClickApp {
             });
 
         if self.show_choose_apps {
+            let mut show_choose_apps = self.show_choose_apps;
             egui::Window::new("Choose Apps")
-                .open(&mut self.show_choose_apps)
+                .open(&mut show_choose_apps)
                 .default_width(360.0_f32)
                 .show(ctx, |ui| {
                     ui.label(
@@ -1962,11 +1963,13 @@ impl eframe::App for HyperClickApp {
                         }
                     });
                 });
+            self.show_choose_apps = show_choose_apps;
         }
 
         if self.show_updates {
+            let mut show_updates = self.show_updates;
             egui::Window::new("Updates (GitHub / Local)")
-                .open(&mut self.show_updates)
+                .open(&mut show_updates)
                 .default_width(440.0_f32)
                 .resizable(false)
                 .show(ctx, |ui| {
@@ -2127,6 +2130,7 @@ impl eframe::App for HyperClickApp {
                         }
                     }
                 });
+            self.show_updates = show_updates;
         }
 
         if changed {

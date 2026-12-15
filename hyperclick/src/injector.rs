@@ -206,10 +206,8 @@ impl PreparedBatch {
         {
             if is_fixed && self.key_fixed_xy != fixed_xy {
                 let (nx, ny) = self.metrics.to_absolute(fixed_xy.0, fixed_xy.1);
-                unsafe {
-                    self.buf[0].Anonymous.mi.dx = nx;
-                    self.buf[0].Anonymous.mi.dy = ny;
-                }
+                self.buf[0].Anonymous.mi.dx = nx;
+                self.buf[0].Anonymous.mi.dy = ny;
                 self.key_fixed_xy = fixed_xy;
             }
             return &self.buf[..count * 2];
