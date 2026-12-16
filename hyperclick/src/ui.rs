@@ -1,7 +1,8 @@
 use crate::config::{
     default_config_path, find_git_repo_root, parse_github_repo, resolve_crate_dir,
-    set_run_on_startup, spawn_shortcut_sync, AtomicEngineConfig, ClickButton, ClickMode,
-    ClickType, ClickWaypoint, HyperClickConfig, PositionMode, TriggerMode, UiTheme,
+    set_run_on_startup, spawn_shortcut_sync, sync_windows_shortcuts, AtomicEngineConfig,
+    ClickButton, ClickMode, ClickType, ClickWaypoint, HyperClickConfig, PositionMode,
+    TriggerMode, UiTheme,
 };
 use crate::engine::{wake_workers, EngineTelemetry};
 use crate::hooks::{
@@ -740,6 +741,7 @@ pub struct HyperClickApp {
     last_bounds_sync: Instant,
     pending_save_at: Option<Instant>,
     last_hook_sig: (u32, bool, TriggerMode, bool, u32),
+    shortcut_feedback: Arc<Mutex<Option<(String, Instant)>>>,
 }
 
 impl HyperClickApp {
@@ -819,6 +821,7 @@ impl HyperClickApp {
             last_bounds_sync: now,
             pending_save_at: None,
             last_hook_sig: hook_sig,
+            shortcut_feedback: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -2978,7 +2981,37 @@ impl eframe::App for HyperClickApp {
                                         );
                                         changed = true;
                                     }
+                                    if ui.small_button("Refresh Shortcut").clicked() {
+                                        self.config.auto_desktop_shortcut = true;
+                                        changed = true;
+                                        let fb = self.shortcut_feedback.clone();
+                                        let ctx_clone = ctx.clone();
+                                        std::thread::spawn(move || {
+                                            let msg = match sync_windows_shortcuts(true, true) {
+                                                Ok(()) => "Desktop & Start Menu shortcuts updated".to_string(),
+                                                Err(err) => format!("Shortcut error: {err}"),
+                                            };
+                                            if let Ok(mut guard) = fb.lock() {
+                                                *guard = Some((msg, Instant::now()));
+                                            }
+                                            ctx_clone.request_repaint();
+                                        });
+                                    }
                                 });
+                                if let Ok(mut guard) = self.shortcut_feedback.lock() {
+                                    if let Some((ref msg, at)) = *guard {
+                                        if at.elapsed() < Duration::from_secs(5) {
+                                            let col = if msg.starts_with("Shortcut error:") {
+                                                CRIMSON_ACCENT
+                                            } else {
+                                                EMERALD_ACCENT
+                                            };
+                                            ui.label(egui::RichText::new(msg).size(11.0_f32).color(col));
+                                        } else {
+                                            *guard = None;
+                                        }
+                                    }
+                                }
                         });
                     });
             });

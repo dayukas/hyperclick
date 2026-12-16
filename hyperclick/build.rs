@@ -386,7 +386,52 @@ fn main() {
 
     if target_env == "gnu" && arch == "x86_64" {
         if let Some(windres) = find_windres() {
+            let ver = env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.8.4".to_string());
+            let mut parts = ver.split('.').map(|s| s.parse::<u16>().unwrap_or(0));
+            let v0 = parts.next().unwrap_or(0);
+            let v1 = parts.next().unwrap_or(8);
+            let v2 = parts.next().unwrap_or(4);
+            let v3 = parts.next().unwrap_or(0);
+            let rc_full = format!(
+                "1 ICON \"hyperclick.ico\"\n\
+                 1 VERSIONINFO\n\
+                 FILEVERSION {v0},{v1},{v2},{v3}\n\
+                 PRODUCTVERSION {v0},{v1},{v2},{v3}\n\
+                 FILEFLAGSMASK 0x3fL\n\
+                 FILEFLAGS 0x0L\n\
+                 FILEOS 0x40004L\n\
+                 FILETYPE 0x1L\n\
+                 FILESUBTYPE 0x0L\n\
+                 BEGIN\n\
+                   BLOCK \"StringFileInfo\"\n\
+                   BEGIN\n\
+                     BLOCK \"040904B0\"\n\
+                     BEGIN\n\
+                       VALUE \"FileDescription\", \"HyperClick\"\n\
+                       VALUE \"FileVersion\", \"{v0}.{v1}.{v2}.{v3}\"\n\
+                       VALUE \"InternalName\", \"hyperclick.exe\"\n\
+                       VALUE \"OriginalFilename\", \"hyperclick.exe\"\n\
+                       VALUE \"ProductName\", \"HyperClick\"\n\
+                       VALUE \"ProductVersion\", \"{v0}.{v1}.{v2}.{v3}\"\n\
+                     END\n\
+                   END\n\
+                   BLOCK \"VarFileInfo\"\n\
+                   BEGIN\n\
+                     VALUE \"Translation\", 0x0409, 1200\n\
+                   END\n\
+                 END\n"
+            );
             let rc_path = out_dir.join("hyperclick.rc");
+            if fs::write(&rc_path, rc_full).is_ok() {
+                let status = std::process::Command::new(&windres)
+                    .args(["-O", "coff", "-i", "hyperclick.rc", "-o", "hyperclick_icon.o"])
+                    .current_dir(&out_dir)
+                    .status();
+                if status.map(|s| s.success()).unwrap_or(false) && obj_path.is_file() {
+                    println!("cargo:rustc-link-arg-bins={}", obj_path.display());
+                    return;
+                }
+            }
             if fs::write(&rc_path, "1 ICON \"hyperclick.ico\"\n").is_ok() {
                 let status = std::process::Command::new(&windres)
                     .args(["-O", "coff", "-i", "hyperclick.rc", "-o", "hyperclick_icon.o"])

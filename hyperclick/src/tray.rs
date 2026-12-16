@@ -14,6 +14,91 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
 
+fn apply_native_window_icon(hwnd: HWND) {
+    const IMAGE_ICON: u32 = 1;
+    const LR_DEFAULTSIZE: u32 = 0x0040;
+    const LR_SHARED: u32 = 0x8000;
+    const LR_LOADFROMFILE: u32 = 0x0010;
+    const WM_SETICON: u32 = 0x0080;
+    const ICON_SMALL: usize = 0;
+    const ICON_BIG: usize = 1;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn LoadLibraryA(lp_lib_file_name: *const u8) -> isize;
+        fn GetProcAddress(h_module: isize, lp_proc_name: *const u8) -> *const std::ffi::c_void;
+        fn GetModuleHandleW(lp_module_name: *const u16) -> isize;
+    }
+
+    type LoadImageWFn =
+        unsafe extern "system" fn(isize, *const u16, u32, i32, i32, u32) -> isize;
+    type SendMessageWFn = unsafe extern "system" fn(isize, u32, usize, isize) -> isize;
+
+    unsafe {
+        let user32 = LoadLibraryA(b"user32.dll\0".as_ptr());
+        if user32 == 0 {
+            return;
+        }
+        let p_load = GetProcAddress(user32, b"LoadImageW\0".as_ptr());
+        let p_send = GetProcAddress(user32, b"SendMessageW\0".as_ptr());
+        if p_load.is_null() || p_send.is_null() {
+            return;
+        }
+        let load_image = std::mem::transmute::<*const std::ffi::c_void, LoadImageWFn>(p_load);
+        let send_msg = std::mem::transmute::<*const std::ffi::c_void, SendMessageWFn>(p_send);
+        let hinst = GetModuleHandleW(std::ptr::null());
+        let res_id = 1usize as *const u16;
+
+        let mut h_big = load_image(
+            hinst,
+            res_id,
+            IMAGE_ICON,
+            48,
+            48,
+            LR_DEFAULTCOLOR_ZERO | LR_SHARED,
+        );
+        let mut h_small = load_image(
+            hinst,
+            res_id,
+            IMAGE_ICON,
+            16,
+            16,
+            LR_DEFAULTCOLOR_ZERO | LR_SHARED,
+        );
+
+        if h_big == 0 {
+            h_big = load_image(hinst, res_id, IMAGE_ICON, 0, 0, LR_DEFAULTSIZE | LR_SHARED);
+        }
+        if h_big == 0 || h_small == 0 {
+            if let Some(ico_path) = crate::config::cached_local_icon_path() {
+                if ico_path.is_file() {
+                    let wide: Vec<u16> = ico_path
+                        .to_string_lossy()
+                        .encode_utf16()
+                        .chain(std::iter::once(0))
+                        .collect();
+                    if h_big == 0 {
+                        h_big = load_image(0, wide.as_ptr(), IMAGE_ICON, 48, 48, LR_LOADFROMFILE);
+                    }
+                    if h_small == 0 {
+                        h_small =
+                            load_image(0, wide.as_ptr(), IMAGE_ICON, 16, 16, LR_LOADFROMFILE);
+                    }
+                }
+            }
+        }
+
+        if h_big != 0 {
+            let _ = send_msg(hwnd.0 as isize, WM_SETICON, ICON_BIG, h_big);
+        }
+        if h_small != 0 {
+            let _ = send_msg(hwnd.0 as isize, WM_SETICON, ICON_SMALL, h_small);
+        }
+    }
+}
+
+const LR_DEFAULTCOLOR_ZERO: u32 = 0;
+
 unsafe extern "system" fn capture_own_hwnd_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
     let title = read_window_title(hwnd);
     if title == "HyperClick" {
@@ -37,8 +122,10 @@ pub fn ensure_main_hwnd_captured() {
         );
     }
     if found != 0 {
+        let hwnd = HWND(found as *mut std::ffi::c_void);
         MAIN_HWND.store(found, Ordering::Release);
-        update_own_window_rect(HWND(found as *mut std::ffi::c_void));
+        update_own_window_rect(hwnd);
+        apply_native_window_icon(hwnd);
     }
 }
 

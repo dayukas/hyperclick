@@ -10,8 +10,8 @@ mod ui;
 mod window_filter;
 
 use config::{
-    cleanup_old_update_binary, default_config_path, spawn_shortcut_sync, AtomicEngineConfig,
-    HyperClickConfig,
+    cleanup_old_update_binary, default_config_path, set_app_user_model_id, spawn_shortcut_sync,
+    uninstall_windows_integration, AtomicEngineConfig, HyperClickConfig,
 };
 use engine::{spawn_engine_thread, EngineTelemetry};
 use hooks::spawn_hook_thread;
@@ -21,7 +21,13 @@ use timer::init_process_precision;
 use ui::HyperClickApp;
 
 fn main() -> eframe::Result<()> {
+    if std::env::args().any(|a| a.eq_ignore_ascii_case("--uninstall")) {
+        uninstall_windows_integration();
+        return Ok(());
+    }
+
     init_process_precision();
+    set_app_user_model_id();
     cleanup_old_update_binary();
     let cfg_path = default_config_path();
     let config = HyperClickConfig::load_or_default(&cfg_path);
@@ -40,15 +46,15 @@ fn main() -> eframe::Result<()> {
     let telemetry = Arc::new(EngineTelemetry::default());
     spawn_engine_thread(atomic_cfg.clone(), shutdown.clone(), telemetry.clone());
 
-    let icon_rgba = tray::build_app_icon_rgba(32, [34, 211, 238]);
+    let icon_rgba = tray::build_app_icon_rgba(64, [34, 211, 238]);
     let native_options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_inner_size([540.0_f32, 740.0_f32])
             .with_min_inner_size([500.0_f32, 650.0_f32])
             .with_icon(eframe::egui::IconData {
                 rgba: icon_rgba,
-                width: 32,
-                height: 32,
+                width: 64,
+                height: 64,
             })
             .with_resizable(true),
         ..Default::default()

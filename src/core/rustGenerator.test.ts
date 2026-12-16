@@ -42,6 +42,7 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
   const buildRs = files.find((f) => f.path === 'build.rs')!.content;
   assert.ok(buildRs.includes('hyperclick_icon.o'));
   assert.ok(buildRs.includes('ICON_SIZES: [usize; 6] = [16, 32, 48, 64, 128, 256]'));
+  assert.ok(buildRs.includes('VERSIONINFO'));
   assert.ok(buildRs.includes('build_rsrc_coff_object'));
   assert.ok(buildRs.includes('cargo:rustc-link-arg-bins='));
 
@@ -153,8 +154,12 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
   assert.ok(configRs.includes('pub fn find_git_repo_root'));
   assert.ok(configRs.includes('pub fn detect_source_dir'));
   assert.ok(configRs.includes('pub fn default_config_path'));
+  assert.ok(configRs.includes('pub fn set_app_user_model_id'));
   assert.ok(configRs.includes('pub fn sync_windows_shortcuts'));
   assert.ok(configRs.includes('pub fn spawn_shortcut_sync'));
+  assert.ok(configRs.includes('pub fn uninstall_windows_integration'));
+  assert.ok(configRs.includes('EMBEDDED_ICO_BYTES'));
+  assert.ok(configRs.includes('App Paths\\hyperclick.exe'));
   assert.ok(configRs.includes('HyperClick.lnk'));
   assert.ok(configRs.includes('SHGetFolderPathW'));
   assert.ok(configRs.includes('SHChangeNotify'));
@@ -253,6 +258,8 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
 
   const trayRs = files.find((f) => f.path === 'src/tray.rs')!.content;
   assert.ok(trayRs.includes('pub fn build_app_icon_rgba'));
+  assert.ok(trayRs.includes('apply_native_window_icon'));
+  assert.ok(trayRs.includes('WM_SETICON'));
   assert.ok(trayRs.includes('Start / Stop Clicking'));
   assert.ok(trayRs.includes('sync_own_window_bounds'));
   assert.ok(trayRs.includes('shutdown_hooks()'));
@@ -269,8 +276,10 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
   const mainRs = files.find((f) => f.path === 'src/main.rs')!.content;
   assert.ok(mainRs.includes('cleanup_old_update_binary()'));
   assert.ok(mainRs.includes('default_config_path()'));
+  assert.ok(mainRs.includes('set_app_user_model_id()'));
+  assert.ok(mainRs.includes('--uninstall'));
   assert.ok(mainRs.includes('spawn_shortcut_sync(config.auto_desktop_shortcut, false)'));
-  assert.ok(mainRs.includes('build_app_icon_rgba'));
+  assert.ok(mainRs.includes('build_app_icon_rgba(64'));
   assert.ok(mainRs.includes('.with_icon('));
   assert.ok(mainRs.includes('config.esc_failsafe'));
   assert.ok(mainRs.includes('config.button.vk_code()'));
@@ -297,6 +306,8 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
   assert.ok(uiRs.includes('Top-left failsafe'));
   assert.ok(uiRs.includes('Minimize to tray on close'));
   assert.ok(uiRs.includes('Desktop shortcut'));
+  assert.ok(uiRs.includes('Refresh Shortcut'));
+  assert.ok(uiRs.includes('sync_windows_shortcuts'));
   assert.ok(uiRs.includes('spawn_shortcut_sync'));
   assert.ok(uiRs.includes('default_config_path()'));
   assert.ok(uiRs.includes('fn trigger_clean_exit'));
