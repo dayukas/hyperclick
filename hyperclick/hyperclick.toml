@@ -44,4 +44,5 @@ minimize_to_tray = false
 source_dir = ""
 github_repo = ""
 auto_check_updates = true
+auto_desktop_shortcut = true
 ui_theme = "frosted"

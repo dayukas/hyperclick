@@ -77,6 +77,7 @@ try {
   viteRawFiles = import.meta.glob(
     [
       '../../hyperclick/Cargo.toml',
+      '../../hyperclick/build.rs',
       '../../hyperclick/hyperclick.toml',
       '../../hyperclick/README.md',
       '../../hyperclick/src/*.rs',
@@ -189,6 +190,7 @@ function renderConfigRs(baseConfigRs: string, config: HyperClickConfig): string 
             source_dir: "${escapeTomlString(config.sourceDir)}".to_string(),
             github_repo: "${escapeTomlString(config.githubRepo)}".to_string(),
             auto_check_updates: true,
+            auto_desktop_shortcut: ${config.autoDesktopShortcut ?? true},
             ui_theme: ${config.uiTheme === 'normal' ? 'UiTheme::Normal' : 'UiTheme::Frosted'},
         }
     }
@@ -261,6 +263,7 @@ minimize_to_tray = ${config.minimizeToTray}
 source_dir = "${escapeTomlString(config.sourceDir)}"
 github_repo = "${escapeTomlString(config.githubRepo)}"
 auto_check_updates = true
+auto_desktop_shortcut = ${config.autoDesktopShortcut ?? true}
 ui_theme = "${config.uiTheme === 'normal' ? 'normal' : 'frosted'}"
 `;
 }
@@ -269,6 +272,7 @@ export function generateRustCrate(config: HyperClickConfig): RustCrateFile[] {
   const cargoConfigToml = readRepoFile('hyperclick/.cargo/config.toml');
   const releaseWorkflowYml = readRepoFile('.github/workflows/release.yml');
   const cargoToml = readRepoFile('hyperclick/Cargo.toml');
+  const buildRs = readRepoFile('hyperclick/build.rs');
   const mainRs = readRepoFile('hyperclick/src/main.rs');
   const uiRs = readRepoFile('hyperclick/src/ui.rs');
   const engineRs = readRepoFile('hyperclick/src/engine.rs');
@@ -299,6 +303,12 @@ export function generateRustCrate(config: HyperClickConfig): RustCrateFile[] {
       language: 'toml',
       summary: 'v0.8.4 · Glow eframe + tray-icon + self_update 0.42 (zip/deflate) + windows 0.58',
       content: cargoToml,
+    },
+    {
+      path: 'build.rs',
+      language: 'rust',
+      summary: 'Windows PE .rsrc icon generator (16–256px dark obsidian + cyan cursor .ico for .exe & shortcuts)',
+      content: buildRs,
     },
     {
       path: 'hyperclick.toml',

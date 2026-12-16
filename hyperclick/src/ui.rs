@@ -1,7 +1,7 @@
 use crate::config::{
-    find_git_repo_root, parse_github_repo, resolve_crate_dir, set_run_on_startup,
-    AtomicEngineConfig, ClickButton, ClickMode, ClickType, ClickWaypoint, HyperClickConfig,
-    PositionMode, TriggerMode, UiTheme,
+    default_config_path, find_git_repo_root, parse_github_repo, resolve_crate_dir,
+    set_run_on_startup, spawn_shortcut_sync, AtomicEngineConfig, ClickButton, ClickMode,
+    ClickType, ClickWaypoint, HyperClickConfig, PositionMode, TriggerMode, UiTheme,
 };
 use crate::engine::{wake_workers, EngineTelemetry};
 use crate::hooks::{
@@ -824,7 +824,7 @@ impl HyperClickApp {
 
     fn flush_pending_save(&mut self) {
         if self.pending_save_at.take().is_some() {
-            let _ = self.config.save_toml("hyperclick.toml");
+            let _ = self.config.save_toml(default_config_path());
         }
     }
 
@@ -2967,6 +2967,17 @@ impl eframe::App for HyperClickApp {
                                         &mut self.config.minimize_to_tray,
                                         "Minimize to tray on close",
                                     );
+                                    if clean_check(
+                                        ui,
+                                        &mut self.config.auto_desktop_shortcut,
+                                        "Desktop shortcut",
+                                    ) {
+                                        spawn_shortcut_sync(
+                                            self.config.auto_desktop_shortcut,
+                                            self.config.auto_desktop_shortcut,
+                                        );
+                                        changed = true;
+                                    }
                                 });
                         });
                     });
@@ -3154,7 +3165,7 @@ impl eframe::App for HyperClickApp {
                             .add_enabled(!busy, egui::Button::new("Git Pull & Rebuild"))
                             .clicked()
                         {
-                            let _ = self.config.save_toml("hyperclick.toml");
+                            let _ = self.config.save_toml(default_config_path());
                             Self::start_local_rebuild(
                                 self.config.source_dir.clone(),
                                 true,
@@ -3168,7 +3179,7 @@ impl eframe::App for HyperClickApp {
                             .add_enabled(!busy, egui::Button::new("Rebuild Only"))
                             .clicked()
                         {
-                            let _ = self.config.save_toml("hyperclick.toml");
+                            let _ = self.config.save_toml(default_config_path());
                             Self::start_local_rebuild(
                                 self.config.source_dir.clone(),
                                 false,
@@ -3179,7 +3190,8 @@ impl eframe::App for HyperClickApp {
                             );
                         }
                         if ui.button("Reload TOML").clicked() {
-                            self.config = HyperClickConfig::load_or_default("hyperclick.toml");
+                            self.config =
+                                HyperClickConfig::load_or_default(default_config_path());
                             apply_theme_visuals(ctx, self.config.ui_theme);
                             let level = if self.config.always_on_top {
                                 egui::WindowLevel::AlwaysOnTop
@@ -3187,6 +3199,7 @@ impl eframe::App for HyperClickApp {
                                 egui::WindowLevel::Normal
                             };
                             ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(level));
+                            spawn_shortcut_sync(self.config.auto_desktop_shortcut, false);
                             changed = true;
                             if let Ok(mut s) = self.update_status.lock() {
                                 *s = "Reloaded hyperclick.toml settings.".to_string();

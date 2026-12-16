@@ -27,16 +27,23 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
     selectedApps: ['Minecraft 1.21.4 - Multiplayer (javaw.exe)'],
   });
 
-  assert.equal(files.length, 14);
+  assert.equal(files.length, 15);
   const paths = files.map((f) => f.path);
   assert.ok(paths.includes('.cargo/config.toml'));
   assert.ok(paths.includes('.github/workflows/release.yml'));
   assert.ok(paths.includes('Cargo.toml'));
+  assert.ok(paths.includes('build.rs'));
   assert.ok(paths.includes('src/tray.rs'));
   assert.ok(paths.includes('src/timer.rs'));
   assert.ok(paths.includes('src/ui.rs'));
   assert.ok(paths.includes('src/hooks.rs'));
   assert.ok(paths.includes('src/injector.rs'));
+
+  const buildRs = files.find((f) => f.path === 'build.rs')!.content;
+  assert.ok(buildRs.includes('hyperclick_icon.o'));
+  assert.ok(buildRs.includes('ICON_SIZES: [usize; 6] = [16, 32, 48, 64, 128, 256]'));
+  assert.ok(buildRs.includes('build_rsrc_coff_object'));
+  assert.ok(buildRs.includes('cargo:rustc-link-arg-bins='));
 
   const workflowYml = files.find((f) => f.path === '.github/workflows/release.yml')!.content;
   assert.ok(workflowYml.includes('working-directory: hyperclick'));
@@ -119,6 +126,7 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
   assert.ok(toml.includes('tween_move_enabled = true'));
   assert.ok(toml.includes('tween_duration_ms = 110'));
   assert.ok(toml.includes('github_repo = ""'));
+  assert.ok(toml.includes('auto_desktop_shortcut = true'));
   assert.ok(toml.includes('ui_theme = "frosted"'));
 
   const configRs = files.find((f) => f.path === 'src/config.rs')!.content;
@@ -144,6 +152,12 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
   assert.ok(configRs.includes('pub fn resolve_crate_dir'));
   assert.ok(configRs.includes('pub fn find_git_repo_root'));
   assert.ok(configRs.includes('pub fn detect_source_dir'));
+  assert.ok(configRs.includes('pub fn default_config_path'));
+  assert.ok(configRs.includes('pub fn sync_windows_shortcuts'));
+  assert.ok(configRs.includes('pub fn spawn_shortcut_sync'));
+  assert.ok(configRs.includes('HyperClick.lnk'));
+  assert.ok(configRs.includes('SHGetFolderPathW'));
+  assert.ok(configRs.includes('SHChangeNotify'));
   assert.ok(configRs.includes('pub fn cleanup_old_update_binary'));
   assert.ok(configRs.includes('ClickType::Double'));
   assert.ok(configRs.includes('Triple = 3'));
@@ -254,6 +268,8 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
 
   const mainRs = files.find((f) => f.path === 'src/main.rs')!.content;
   assert.ok(mainRs.includes('cleanup_old_update_binary()'));
+  assert.ok(mainRs.includes('default_config_path()'));
+  assert.ok(mainRs.includes('spawn_shortcut_sync(config.auto_desktop_shortcut, false)'));
   assert.ok(mainRs.includes('build_app_icon_rgba'));
   assert.ok(mainRs.includes('.with_icon('));
   assert.ok(mainRs.includes('config.esc_failsafe'));
@@ -280,6 +296,9 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
   assert.ok(uiRs.includes('Stop on Esc'));
   assert.ok(uiRs.includes('Top-left failsafe'));
   assert.ok(uiRs.includes('Minimize to tray on close'));
+  assert.ok(uiRs.includes('Desktop shortcut'));
+  assert.ok(uiRs.includes('spawn_shortcut_sync'));
+  assert.ok(uiRs.includes('default_config_path()'));
   assert.ok(uiRs.includes('fn trigger_clean_exit'));
   assert.ok(uiRs.includes('self._tray = None;'));
   assert.ok(uiRs.includes('Updates (GitHub / Local)'));

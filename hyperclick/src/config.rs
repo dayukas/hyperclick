@@ -1,14 +1,20 @@
 use serde::{Deserialize, Serialize};
 use std::env;
 use std::fs;
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicU8, Ordering};
-use std::sync::RwLock;
+use std::sync::{OnceLock, RwLock};
 use windows::core::PCWSTR;
 use windows::Win32::System::Registry::{
     RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
     KEY_SET_VALUE, REG_SZ,
 };
+
+const fn default_true() -> bool {
+    true
+}
 
 pub const HYPERCLICK_EXTRA_INFO: usize = 0x4859_5045_5243_4C4B;
 
@@ -178,6 +184,8 @@ pub struct HyperClickConfig {
     pub source_dir: String,
     pub github_repo: String,
     pub auto_check_updates: bool,
+    #[serde(default = "default_true")]
+    pub auto_desktop_shortcut: bool,
     pub ui_theme: UiTheme,
 }
 
@@ -229,6 +237,7 @@ impl Default for HyperClickConfig {
             source_dir: "".to_string(),
             github_repo: "".to_string(),
             auto_check_updates: true,
+            auto_desktop_shortcut: true,
             ui_theme: UiTheme::Frosted,
         }
     }
@@ -305,6 +314,44 @@ pub fn detect_source_dir() -> String {
         }
     }
     String::new()
+}
+
+pub fn default_config_path() -> PathBuf {
+    if let Ok(exe) = env::current_exe() {
+        if let Some(exe_dir) = exe.parent() {
+            let beside_exe = exe_dir.join("hyperclick.toml");
+            if beside_exe.is_file() {
+                return beside_exe;
+            }
+            let mut anc = Some(exe_dir);
+            for _ in 0..4 {
+                if let Some(dir) = anc {
+                    if is_hyperclick_crate_dir(dir) {
+                        let crate_toml = dir.join("hyperclick.toml");
+                        if crate_toml.is_file() {
+                            return crate_toml;
+                        }
+                    }
+                    anc = dir.parent();
+                } else {
+                    break;
+                }
+            }
+            if let Ok(cwd) = env::current_dir() {
+                let cwd_low = cwd.to_string_lossy().to_lowercase();
+                if !cwd_low.contains("\\windows\\system32")
+                    && !cwd_low.contains("\\windows\\syswow64")
+                {
+                    let cwd_toml = cwd.join("hyperclick.toml");
+                    if cwd_toml.is_file() {
+                        return cwd_toml;
+                    }
+                }
+            }
+            return beside_exe;
+        }
+    }
+    PathBuf::from("hyperclick.toml")
 }
 
 pub fn cleanup_old_update_binary() {
@@ -512,6 +559,243 @@ pub fn set_run_on_startup(enable: bool) {
             let _ = RegCloseKey(hkey);
         }
     }
+}
+
+type ShGetFolderPathWFn = unsafe extern "system" fn(isize, i32, isize, u32, *mut u16) -> i32;
+type ShChangeNotifyFn =
+    unsafe extern "system" fn(i32, u32, *const std::ffi::c_void, *const std::ffi::c_void);
+
+struct Shell32Api {
+    get_folder_path: ShGetFolderPathWFn,
+    change_notify: Option<ShChangeNotifyFn>,
+}
+
+fn load_shell32() -> Option<&'static Shell32Api> {
+    static SHELL32: OnceLock<Option<Shell32Api>> = OnceLock::new();
+    SHELL32
+        .get_or_init(|| {
+            #[link(name = "kernel32")]
+            extern "system" {
+                fn LoadLibraryA(lp_lib_file_name: *const u8) -> isize;
+                fn GetProcAddress(
+                    h_module: isize,
+                    lp_proc_name: *const u8,
+                ) -> *const std::ffi::c_void;
+            }
+            unsafe {
+                let module = LoadLibraryA(b"shell32.dll\0".as_ptr());
+                if module == 0 {
+                    return None;
+                }
+                let p_folder = GetProcAddress(module, b"SHGetFolderPathW\0".as_ptr());
+                if p_folder.is_null() {
+                    return None;
+                }
+                let p_notify = GetProcAddress(module, b"SHChangeNotify\0".as_ptr());
+                Some(Shell32Api {
+                    get_folder_path: std::mem::transmute::<
+                        *const std::ffi::c_void,
+                        ShGetFolderPathWFn,
+                    >(p_folder),
+                    change_notify: if p_notify.is_null() {
+                        None
+                    } else {
+                        Some(std::mem::transmute::<
+                            *const std::ffi::c_void,
+                            ShChangeNotifyFn,
+                        >(p_notify))
+                    },
+                })
+            }
+        })
+        .as_ref()
+}
+
+fn resolve_known_folder(csidl: i32) -> Option<PathBuf> {
+    let api = load_shell32()?;
+    let mut buf = [0u16; 260];
+    let hr = unsafe { (api.get_folder_path)(0, csidl, 0, 0, buf.as_mut_ptr()) };
+    if hr != 0 {
+        return None;
+    }
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    if len == 0 {
+        return None;
+    }
+    Some(PathBuf::from(String::from_utf16_lossy(&buf[..len])))
+}
+
+fn windows_shortcut_paths() -> (Option<PathBuf>, Option<PathBuf>) {
+    const CSIDL_PROGRAMS: i32 = 0x0002;
+    const CSIDL_DESKTOPDIRECTORY: i32 = 0x0010;
+
+    let desktop_dir = resolve_known_folder(CSIDL_DESKTOPDIRECTORY).or_else(|| {
+        env::var("USERPROFILE")
+            .ok()
+            .map(|p| PathBuf::from(p).join("Desktop"))
+    });
+    let programs_dir = resolve_known_folder(CSIDL_PROGRAMS).or_else(|| {
+        env::var("APPDATA")
+            .ok()
+            .map(|p| PathBuf::from(p).join("Microsoft\\Windows\\Start Menu\\Programs"))
+    });
+
+    (
+        desktop_dir.map(|d| d.join("HyperClick.lnk")),
+        programs_dir.map(|d| d.join("HyperClick.lnk")),
+    )
+}
+
+fn shortcut_needs_update(lnk_path: &Path, exe_path: &Path, force_refresh: bool) -> bool {
+    if force_refresh || !lnk_path.is_file() {
+        return true;
+    }
+    if let (Ok(exe_meta), Ok(lnk_meta)) = (fs::metadata(exe_path), fs::metadata(lnk_path)) {
+        if let (Ok(exe_mtime), Ok(lnk_mtime)) = (exe_meta.modified(), lnk_meta.modified()) {
+            if exe_mtime > lnk_mtime {
+                return true;
+            }
+        }
+    }
+    let Ok(bytes) = fs::read(lnk_path) else {
+        return true;
+    };
+    let exe_str = exe_path.to_string_lossy();
+    let exe_u16: Vec<u8> = exe_str
+        .encode_utf16()
+        .flat_map(|u| u.to_le_bytes())
+        .collect();
+    if exe_u16.is_empty() || !bytes.windows(exe_u16.len()).any(|w| w == exe_u16.as_slice()) {
+        return true;
+    }
+    let marker_u16: Vec<u8> = "HyperClick Auto-Clicker"
+        .encode_utf16()
+        .flat_map(|u| u.to_le_bytes())
+        .collect();
+    !bytes
+        .windows(marker_u16.len())
+        .any(|w| w == marker_u16.as_slice())
+}
+
+fn notify_shell_icon_change(paths: &[PathBuf]) {
+    const SHCNE_UPDATEITEM: i32 = 0x0000_2000;
+    const SHCNE_ASSOCCHANGED: i32 = 0x0800_0000;
+    const SHCNF_IDLIST: u32 = 0x0000;
+    const SHCNF_PATHW: u32 = 0x0005;
+    const SHCNF_FLUSH: u32 = 0x1000;
+
+    let Some(api) = load_shell32() else {
+        return;
+    };
+    let Some(notify) = api.change_notify else {
+        return;
+    };
+    unsafe {
+        for p in paths {
+            let wide: Vec<u16> = p
+                .to_string_lossy()
+                .encode_utf16()
+                .chain(std::iter::once(0))
+                .collect();
+            notify(
+                SHCNE_UPDATEITEM,
+                SHCNF_PATHW | SHCNF_FLUSH,
+                wide.as_ptr().cast(),
+                std::ptr::null(),
+            );
+        }
+        notify(
+            SHCNE_ASSOCCHANGED,
+            SHCNF_IDLIST,
+            std::ptr::null(),
+            std::ptr::null(),
+        );
+    }
+}
+
+pub fn sync_windows_shortcuts(create_desktop: bool, force_refresh: bool) {
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let Ok(exe_path) = env::current_exe() else {
+        return;
+    };
+    let Some(exe_dir) = exe_path.parent() else {
+        return;
+    };
+
+    let (desktop_lnk, start_lnk) = windows_shortcut_paths();
+    let mut dirty_paths: Vec<PathBuf> = Vec::new();
+    let mut targets: Vec<(&str, PathBuf)> = Vec::new();
+
+    if create_desktop {
+        if let Some(ref d) = desktop_lnk {
+            if shortcut_needs_update(d, &exe_path, force_refresh) {
+                targets.push(("HC_DESKTOP_LNK", d.clone()));
+            }
+        }
+    } else if let Some(ref d) = desktop_lnk {
+        if d.is_file() && fs::remove_file(d).is_ok() {
+            dirty_paths.push(d.clone());
+        }
+    }
+
+    if create_desktop {
+        if let Some(ref s) = start_lnk {
+            if shortcut_needs_update(s, &exe_path, force_refresh) {
+                targets.push(("HC_START_LNK", s.clone()));
+            }
+        }
+    }
+
+    if !targets.is_empty() {
+        let script = concat!(
+            "$ws = New-Object -ComObject WScript.Shell; ",
+            "foreach ($k in @('HC_DESKTOP_LNK', 'HC_START_LNK')) { ",
+            "$p = [Environment]::GetEnvironmentVariable($k); ",
+            "if ($p) { ",
+            "$dir = Split-Path -Parent $p; ",
+            "if ($dir -and -not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }; ",
+            "$s = $ws.CreateShortcut($p); ",
+            "$s.TargetPath = $env:HC_EXE; ",
+            "$s.WorkingDirectory = $env:HC_DIR; ",
+            "$s.IconLocation = $env:HC_ICON; ",
+            "$s.Description = 'HyperClick Auto-Clicker'; ",
+            "$s.Save() ",
+            "} }"
+        );
+        let mut cmd = Command::new("powershell.exe");
+        cmd.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            script,
+        ])
+        .env("HC_EXE", &exe_path)
+        .env("HC_DIR", exe_dir)
+        .env("HC_ICON", format!("{},0", exe_path.display()))
+        .creation_flags(CREATE_NO_WINDOW);
+
+        for (env_key, path) in &targets {
+            cmd.env(env_key, path);
+            dirty_paths.push(path.clone());
+        }
+        let _ = cmd.output();
+    }
+
+    if !dirty_paths.is_empty() || force_refresh {
+        dirty_paths.push(exe_path);
+        notify_shell_icon_change(&dirty_paths);
+    }
+}
+
+pub fn spawn_shortcut_sync(create_desktop: bool, force_refresh: bool) {
+    let _ = std::thread::Builder::new()
+        .name("hyperclick-shortcut-sync".to_string())
+        .spawn(move || {
+            sync_windows_shortcuts(create_desktop, force_refresh);
+        });
 }
 
 /// Lock-free atomic snapshot read by the QPC engine thread with zero mutex contention.

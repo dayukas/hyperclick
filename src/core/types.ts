@@ -51,6 +51,7 @@ export interface HyperClickConfig {
   startDelaySecs: number;
   runOnStartup: boolean;
   minimizeToTray: boolean;
+  autoDesktopShortcut?: boolean;
   sourceDir: string;
   githubRepo: string;
   dwExtraInfoMagic: string;
@@ -99,6 +100,7 @@ export const DEFAULT_HYPERCLICK_CONFIG: HyperClickConfig = {
   startDelaySecs: 0,
   runOnStartup: false,
   minimizeToTray: false,
+  autoDesktopShortcut: true,
   sourceDir: '',
   githubRepo: '',
   dwExtraInfoMagic: '0x4859_5045_5243_4C4B',

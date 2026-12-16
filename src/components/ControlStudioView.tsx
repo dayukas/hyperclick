@@ -1298,6 +1298,21 @@ export function ControlStudioView({
                 />
                 <span>Hide to tray on close</span>
               </label>
+
+              <label className="hc-check-row flex cursor-pointer items-center gap-2 hover:text-white">
+                <input
+                  type="checkbox"
+                  checked={config.autoDesktopShortcut ?? true}
+                  onChange={(e) =>
+                    onChange((prev) => ({
+                      ...prev,
+                      autoDesktopShortcut: e.target.checked,
+                    }))
+                  }
+                  className="h-4 w-4 accent-cyan-400 shrink-0"
+                />
+                <span>Desktop shortcut</span>
+              </label>
             </div>
           </div>
 

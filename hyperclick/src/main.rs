@@ -9,7 +9,10 @@ mod tray;
 mod ui;
 mod window_filter;
 
-use config::{cleanup_old_update_binary, AtomicEngineConfig, HyperClickConfig};
+use config::{
+    cleanup_old_update_binary, default_config_path, spawn_shortcut_sync, AtomicEngineConfig,
+    HyperClickConfig,
+};
 use engine::{spawn_engine_thread, EngineTelemetry};
 use hooks::spawn_hook_thread;
 use std::sync::atomic::AtomicBool;
@@ -20,7 +23,9 @@ use ui::HyperClickApp;
 fn main() -> eframe::Result<()> {
     init_process_precision();
     cleanup_old_update_binary();
-    let config = HyperClickConfig::load_or_default("hyperclick.toml");
+    let cfg_path = default_config_path();
+    let config = HyperClickConfig::load_or_default(&cfg_path);
+    spawn_shortcut_sync(config.auto_desktop_shortcut, false);
 
     spawn_hook_thread(
         config.hotkey_vk,
