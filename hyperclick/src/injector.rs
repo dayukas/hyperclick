@@ -150,10 +150,10 @@ pub fn play_toggle_cue() {
     }
 }
 
-/// Pre-built `[INPUT; 256]` kernel payload cached in the engine thread so
-/// Unlimited and 0%-duty fast paths run a single `SendInput` syscall with zero per-cycle rebuilding.
+/// Pre-built heap-boxed `[INPUT; 512]` kernel payload cached per engine thread so stacks
+/// stay tiny while Unlimited and 0%-duty fast paths run up to 256 clicks in one `SendInput` call.
 pub struct PreparedBatch {
-    buf: [INPUT; 256],
+    buf: Box<[INPUT; 512]>,
     key_button: ClickButton,
     key_is_fixed: bool,
     key_fixed_xy: (i32, i32),
@@ -166,7 +166,7 @@ impl PreparedBatch {
     pub fn new() -> Self {
         let down = make_mouse_input(MOUSEEVENTF_LEFTDOWN, 0, None);
         Self {
-            buf: [down; 256],
+            buf: Box::new([down; 512]),
             key_button: ClickButton::Left,
             key_is_fixed: false,
             key_fixed_xy: (0, 0),
@@ -198,7 +198,7 @@ impl PreparedBatch {
         is_fixed: bool,
         fixed_xy: (i32, i32),
     ) -> &[INPUT] {
-        let count = click_count.clamp(1, 128);
+        let count = click_count.clamp(1, 256);
         if self.valid
             && self.key_button == button
             && self.key_is_fixed == is_fixed
@@ -206,10 +206,8 @@ impl PreparedBatch {
         {
             if is_fixed && self.key_fixed_xy != fixed_xy {
                 let (nx, ny) = self.metrics.to_absolute(fixed_xy.0, fixed_xy.1);
-                unsafe {
-                    self.buf[0].Anonymous.mi.dx = nx;
-                    self.buf[0].Anonymous.mi.dy = ny;
-                }
+                self.buf[0].Anonymous.mi.dx = nx;
+                self.buf[0].Anonymous.mi.dy = ny;
                 self.key_fixed_xy = fixed_xy;
             }
             return &self.buf[..count * 2];
@@ -282,16 +280,28 @@ impl ButtonGuard {
         fixed_pos: Option<(i32, i32)>,
         rel_move: Option<(i32, i32)>,
     ) -> bool {
+        self.send_down_with_metrics(button, fixed_pos, rel_move, None)
+    }
+
+    #[inline(always)]
+    pub fn send_down_with_metrics(
+        &self,
+        button: ClickButton,
+        fixed_pos: Option<(i32, i32)>,
+        rel_move: Option<(i32, i32)>,
+        cached_metrics: Option<VirtualScreenMetrics>,
+    ) -> bool {
         self.active_button.store(button as u8, Ordering::Release);
         let (down_flag, _, data) = button_flags(button);
+        let down_ev = match cached_metrics {
+            Some(m) => make_mouse_input_with_metrics(down_flag, data, fixed_pos, m),
+            None => make_mouse_input(down_flag, data, fixed_pos),
+        };
         let inserted = if let Some((dx, dy)) = rel_move.filter(|&(x, y)| x != 0 || y != 0) {
-            let inputs = [
-                make_relative_move_input(dx, dy),
-                make_mouse_input(down_flag, data, fixed_pos),
-            ];
+            let inputs = [make_relative_move_input(dx, dy), down_ev];
             unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) }
         } else {
-            let input = [make_mouse_input(down_flag, data, fixed_pos)];
+            let input = [down_ev];
             unsafe { SendInput(&input, std::mem::size_of::<INPUT>() as i32) }
         };
         if inserted > 0 {
@@ -304,8 +314,22 @@ impl ButtonGuard {
 
     #[inline(always)]
     pub fn send_up(&self, button: ClickButton, fixed_pos: Option<(i32, i32)>) -> bool {
+        self.send_up_with_metrics(button, fixed_pos, None)
+    }
+
+    #[inline(always)]
+    pub fn send_up_with_metrics(
+        &self,
+        button: ClickButton,
+        fixed_pos: Option<(i32, i32)>,
+        cached_metrics: Option<VirtualScreenMetrics>,
+    ) -> bool {
         let (_, up_flag, data) = button_flags(button);
-        let input = [make_mouse_input(up_flag, data, fixed_pos)];
+        let up_ev = match cached_metrics {
+            Some(m) => make_mouse_input_with_metrics(up_flag, data, fixed_pos, m),
+            None => make_mouse_input(up_flag, data, fixed_pos),
+        };
+        let input = [up_ev];
         let inserted = unsafe { SendInput(&input, std::mem::size_of::<INPUT>() as i32) };
         self.is_down.store(false, Ordering::Release);
         inserted > 0
@@ -402,12 +426,23 @@ impl Drop for ButtonGuard {
     }
 }
 
-pub fn post_background_click(
+#[derive(Default)]
+pub struct BackgroundClickCache {
+    parent_hwnd: isize,
+    screen_xy: (i32, i32),
+    target_hwnd: isize,
+    lparam: isize,
+    hits: u32,
+}
+
+#[inline]
+pub fn post_background_click_cached(
     hwnd: HWND,
     button: ClickButton,
     count: usize,
     fixed_opt: Option<(i32, i32)>,
-) {
+    cache: &mut BackgroundClickCache,
+) -> (usize, bool) {
     const WM_XBUTTONDOWN_MSG: u32 = 0x020B;
     const WM_XBUTTONUP_MSG: u32 = 0x020C;
     let (down_msg, up_msg, down_wparam, up_wparam) = match button {
@@ -427,32 +462,76 @@ pub fn post_background_click(
             2usize << 16,
         ),
     };
-    unsafe {
-        let (sx, sy) = fixed_opt.unwrap_or_else(current_cursor_pos);
-        let mut parent_pt = POINT { x: sx, y: sy };
-        let mut target_hwnd = hwnd;
-        let mut client_pt = POINT { x: 0, y: 0 };
+    let screen_xy = fixed_opt.unwrap_or_else(current_cursor_pos);
+    let raw_parent = hwnd.0 as isize;
+    let cache_valid = cache.parent_hwnd == raw_parent
+        && cache.screen_xy == screen_xy
+        && cache.target_hwnd != 0
+        && (cache.hits & 63) != 0;
 
-        if ScreenToClient(hwnd, &mut parent_pt).as_bool() {
-            let child = RealChildWindowFromPoint(hwnd, parent_pt);
-            if !child.is_invalid() && child != hwnd {
-                let mut child_pt = POINT { x: sx, y: sy };
-                if ScreenToClient(child, &mut child_pt).as_bool() {
-                    target_hwnd = child;
-                    client_pt = child_pt;
+    let (target_hwnd, lparam) = if cache_valid {
+        cache.hits = cache.hits.wrapping_add(1);
+        (
+            HWND(cache.target_hwnd as *mut std::ffi::c_void),
+            LPARAM(cache.lparam),
+        )
+    } else {
+        unsafe {
+            let (sx, sy) = screen_xy;
+            let mut parent_pt = POINT { x: sx, y: sy };
+            let mut resolved_hwnd = hwnd;
+            let mut client_pt = POINT { x: 0, y: 0 };
+
+            if ScreenToClient(hwnd, &mut parent_pt).as_bool() {
+                let child = RealChildWindowFromPoint(hwnd, parent_pt);
+                if !child.is_invalid() && child != hwnd {
+                    let mut child_pt = POINT { x: sx, y: sy };
+                    if ScreenToClient(child, &mut child_pt).as_bool() {
+                        resolved_hwnd = child;
+                        client_pt = child_pt;
+                    } else {
+                        client_pt = parent_pt;
+                    }
                 } else {
                     client_pt = parent_pt;
                 }
-            } else {
-                client_pt = parent_pt;
             }
-        }
 
-        let packed = (((client_pt.y as u32) & 0xFFFF) << 16) | ((client_pt.x as u32) & 0xFFFF);
-        let lparam = LPARAM(packed as isize);
+            let packed =
+                (((client_pt.y as u32) & 0xFFFF) << 16) | ((client_pt.x as u32) & 0xFFFF);
+            let packed_lparam = packed as isize;
+            cache.parent_hwnd = raw_parent;
+            cache.screen_xy = screen_xy;
+            cache.target_hwnd = resolved_hwnd.0 as isize;
+            cache.lparam = packed_lparam;
+            cache.hits = 1;
+            (resolved_hwnd, LPARAM(packed_lparam))
+        }
+    };
+
+    let mut posted = 0usize;
+    let mut queue_full = false;
+    unsafe {
         for _ in 0..count {
-            let _ = PostMessageW(target_hwnd, down_msg, WPARAM(down_wparam), lparam);
-            let _ = PostMessageW(target_hwnd, up_msg, WPARAM(up_wparam), lparam);
+            if PostMessageW(target_hwnd, down_msg, WPARAM(down_wparam), lparam).is_err()
+                || PostMessageW(target_hwnd, up_msg, WPARAM(up_wparam), lparam).is_err()
+            {
+                queue_full = true;
+                break;
+            }
+            posted += 1;
         }
     }
+    (posted, queue_full)
+}
+
+#[allow(dead_code)]
+pub fn post_background_click(
+    hwnd: HWND,
+    button: ClickButton,
+    count: usize,
+    fixed_opt: Option<(i32, i32)>,
+) {
+    let mut cache = BackgroundClickCache::default();
+    let _ = post_background_click_cached(hwnd, button, count, fixed_opt, &mut cache);
 }

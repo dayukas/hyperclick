@@ -296,22 +296,22 @@ export function ControlStudioView({
 
   return (
     <section aria-labelledby="studio-heading" className="space-y-6">
-      <div className={`flex flex-col gap-4 border-b pb-6 lg:flex-row lg:items-end lg:justify-between ${tokens.sectionDivider}`}>
-        <div className="space-y-1.5">
-          <h1
-            id="studio-heading"
-            className="font-display text-2xl font-bold tracking-[-0.025em] text-white sm:text-3xl text-balance"
-          >
-            HyperClick Studio
-          </h1>
-          <p className="max-w-2xl text-sm leading-relaxed text-zinc-400">
-            Dial in your trigger, pacing, and target spot, then try it live below before exporting to Windows.
-          </p>
-        </div>
+      <div className={`space-y-4 border-b pb-6 ${tokens.sectionDivider}`}>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="space-y-1.5">
+            <h1
+              id="studio-heading"
+              className="font-display text-2xl font-bold tracking-[-0.025em] text-white sm:text-3xl text-balance"
+            >
+              HyperClick Studio
+            </h1>
+            <p className="max-w-2xl text-sm leading-relaxed text-zinc-400">
+              Dial in your trigger, pacing, and target spot, then try it live below before exporting to Windows.
+            </p>
+          </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <div
-            className={`grid grid-cols-2 gap-1 rounded-lg p-1 ${tokens.wellSurface}`}
+            className={`inline-grid grid-cols-2 gap-1 rounded-lg p-1 self-start shrink-0 ${tokens.wellSurface}`}
             role="group"
             aria-label="Workbench theme"
           >
@@ -332,7 +332,9 @@ export function ControlStudioView({
               );
             })}
           </div>
+        </div>
 
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div
             className={`flex flex-wrap items-center gap-1 rounded-lg p-1 ${tokens.wellSurface}`}
             role="group"
@@ -606,7 +608,7 @@ export function ControlStudioView({
                       unlimitedAntiFreeze: true,
                       intervalMode: false,
                       mode: prev.mode === 'background_hwnd' ? 'background_hwnd' : 'max_antifreeze',
-                      batchSize: Math.max(4, prev.batchSize || 32),
+                      batchSize: Math.max(4, prev.batchSize || 64),
                     }))
                   }
                   className={`hc-btn rounded-md px-3 py-1 text-xs font-semibold ${
@@ -665,10 +667,10 @@ export function ControlStudioView({
                     aria-label="Clicks per second"
                     type="number"
                     min={1}
-                    max={10000}
+                    max={50000}
                     value={config.targetCps}
                     onChange={(e) => {
-                      const nextCps = Math.max(1, Math.min(10000, Number(e.target.value) || 1));
+                      const nextCps = Math.max(1, Math.min(50000, Number(e.target.value) || 1));
                       onChange((prev) => ({
                         ...prev,
                         targetCps: nextCps,
@@ -733,9 +735,9 @@ export function ControlStudioView({
                 id="studio-batch-slider"
                 type="range"
                 min={1}
-                max={128}
+                max={256}
                 step={1}
-                value={Math.min(128, Math.max(1, config.batchSize))}
+                value={Math.min(256, Math.max(1, config.batchSize))}
                 onChange={(e) => {
                   const nextBatch = Number(e.target.value);
                   onChange((prev) => ({
@@ -746,7 +748,7 @@ export function ControlStudioView({
                 className="hc-slider w-full"
               />
               <p className="text-xs text-cyan-400" data-testid="click-wait-readout">
-                Dedicated spin-lock thread · zero wait between bursts
+                Zero-sleep spin-burst thread · adaptive anti-freeze, zero idle load
               </p>
             </div>
           ) : (
@@ -876,17 +878,17 @@ export function ControlStudioView({
 
         {/* Card 3: Mouse & Spot */}
         <div className={`${tokens.cardSurface} p-6 sm:p-7 lg:col-span-6 space-y-5`}>
-          <div className={`flex flex-wrap items-start justify-between gap-3 border-b pb-4 ${tokens.sectionDivider}`}>
-            <div className="space-y-1">
+          <div className={`flex flex-col gap-3 border-b pb-4 sm:flex-row sm:items-start sm:justify-between ${tokens.sectionDivider}`}>
+            <div className="space-y-1 min-w-0">
               <h2 className="font-display text-[17px] font-semibold tracking-[-0.015em] text-white">
                 Mouse &amp; Spot
               </h2>
               <p className="text-xs leading-relaxed text-zinc-400">
-                Pick which button fires and whether it follows your cursor or pinned points.
+                Choose which button fires and where clicks land.
               </p>
             </div>
             <div
-              className={`grid grid-cols-4 gap-1 rounded-md p-0.5 shrink-0 ${tokens.wellSurface}`}
+              className={`grid grid-cols-4 gap-1 rounded-md p-0.5 self-start shrink-0 ${tokens.wellSurface}`}
               role="group"
               aria-label="Click type"
             >

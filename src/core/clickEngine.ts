@@ -61,14 +61,14 @@ export function estimateDeliveredCps(config: HyperClickConfig): number {
   const multiplier =
     config.clickType === 'triple' ? 3 : config.clickType === 'double' ? 2 : 1;
   if (isUnlimited) {
-    const batch = Math.max(1, Math.min(128, config.batchSize));
-    return Number(Math.min(250000, batch * 4500).toFixed(0));
+    const batch = Math.max(1, Math.min(256, config.batchSize));
+    return Number(Math.min(1_000_000, batch * 9500).toFixed(0));
   }
   if (config.intervalMode) {
     const safeMs = Math.min(3_600_000, Math.max(50, config.intervalMs));
     return Number(((1000 / safeMs) * multiplier).toFixed(2));
   }
-  return Math.min(10000, config.targetCps * multiplier);
+  return Math.min(50000, config.targetCps * multiplier);
 }
 
 /**

@@ -352,7 +352,7 @@ impl HyperClickConfig {
             "max_antifreeze" => {
                 self.profile_name = "Max Speed".to_string();
                 self.mode = ClickMode::MaxAntiFreeze;
-                self.target_cps = 5000;
+                self.target_cps = 25000;
                 self.interval_mode = false;
                 self.unlimited_anti_freeze = true;
                 self.duty_cycle_pct = 0;
@@ -362,7 +362,7 @@ impl HyperClickConfig {
                 self.jitter_std_dev_us = 0;
                 self.spatial_jitter_px = 0;
                 self.fatigue_pause_enabled = false;
-                self.batch_size = 32;
+                self.batch_size = 64;
             }
             "humanized_20" => {
                 self.profile_name = "Games 20 CPS".to_string();
@@ -550,6 +550,7 @@ pub struct AtomicEngineConfig {
     pub filter_strings: RwLock<(Vec<String>, String, String)>,
     pub waypoints_version: AtomicU64,
     pub waypoints: RwLock<Vec<ClickWaypoint>>,
+    pub config_version: AtomicU64,
 }
 
 impl AtomicEngineConfig {
@@ -577,7 +578,7 @@ impl AtomicEngineConfig {
             spatial_jitter_px: AtomicU8::new(cfg.spatial_jitter_px.min(6)),
             fatigue_pause_enabled: AtomicBool::new(cfg.fatigue_pause_enabled),
             anti_freeze_queue_limit: AtomicU32::new(cfg.anti_freeze_queue_limit),
-            batch_size: AtomicU32::new(cfg.batch_size.clamp(1, 64) as u32),
+            batch_size: AtomicU32::new(cfg.batch_size.clamp(1, 256) as u32),
             window_filter_enabled: AtomicBool::new(cfg.window_filter_enabled),
             click_limit_enabled: AtomicBool::new(cfg.click_limit_enabled),
             click_limit_count: AtomicU64::new(cfg.click_limit_count),
@@ -592,6 +593,7 @@ impl AtomicEngineConfig {
             )),
             waypoints_version: AtomicU64::new(1),
             waypoints: RwLock::new(cfg.waypoints.clone()),
+            config_version: AtomicU64::new(1),
         }
     }
 
@@ -633,7 +635,7 @@ impl AtomicEngineConfig {
         self.anti_freeze_queue_limit
             .store(cfg.anti_freeze_queue_limit, Ordering::Release);
         self.batch_size
-            .store(cfg.batch_size.clamp(1, 64) as u32, Ordering::Release);
+            .store(cfg.batch_size.clamp(1, 256) as u32, Ordering::Release);
         self.window_filter_enabled
             .store(cfg.window_filter_enabled, Ordering::Release);
         self.click_limit_enabled
@@ -660,5 +662,6 @@ impl AtomicEngineConfig {
                 self.waypoints_version.fetch_add(1, Ordering::Release);
             }
         }
+        self.config_version.fetch_add(1, Ordering::Release);
     }
 }

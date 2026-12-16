@@ -149,7 +149,7 @@ export const PRESET_PROFILES: Record<string, Partial<HyperClickConfig>> = {
   max_antifreeze: {
     profileName: 'Max Speed',
     mode: 'max_antifreeze',
-    targetCps: 5000,
+    targetCps: 25000,
     intervalMode: false,
     unlimitedAntiFreeze: true,
     dutyCyclePct: 0,
@@ -164,7 +164,7 @@ export const PRESET_PROFILES: Record<string, Partial<HyperClickConfig>> = {
     spatialJitterPx: 0,
     fatiguePauseEnabled: false,
     antiFreezeQueueLimit: 32,
-    batchSize: 32,
+    batchSize: 64,
   },
   humanized_20: {
     profileName: 'Games 20 CPS',

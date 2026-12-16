@@ -297,7 +297,7 @@ export function generateRustCrate(config: HyperClickConfig): RustCrateFile[] {
     {
       path: 'Cargo.toml',
       language: 'toml',
-      summary: 'v0.8.3 · Glow eframe + tray-icon + self_update 0.42 (zip/deflate) + windows 0.58',
+      summary: 'v0.8.4 · Glow eframe + tray-icon + self_update 0.42 (zip/deflate) + windows 0.58',
       content: cargoToml,
     },
     {
@@ -309,37 +309,37 @@ export function generateRustCrate(config: HyperClickConfig): RustCrateFile[] {
     {
       path: 'src/main.rs',
       language: 'rust',
-      summary: 'Per-Monitor v2 DPI + HIGH_PRIORITY_CLASS + EcoQoS opt-out + lock-free hook & QPC startup',
+      summary: 'Per-Monitor v2 DPI, dynamic EcoQoS startup, lock-free hooks & Glow-only native window',
       content: mainRs,
     },
     {
       path: 'src/ui.rs',
       language: 'rust',
-      summary: 'Frosted glass & Normal glow egui UI with hover animations, Git Pull & Rebuild, and self_update',
+      summary: 'Frosted glass & Normal glow egui UI, unfocused/minimized render throttling, Git Pull & Rebuild, and self_update',
       content: uiRs,
     },
     {
       path: 'src/engine.rs',
       language: 'rust',
-      summary: 'P-Core MMCSS QPC pacing + dedicated TIME_CRITICAL zero-sleep SpinLock Unlimited worker',
+      summary: 'Single-call 512-INPUT SendInput bursts, 4ms high-CPS micro-batching, QPC reuse & zero idle load',
       content: engineRs,
     },
     {
       path: 'src/timer.rs',
       language: 'rust',
-      summary: 'P-core topology affinity, MMCSS Games boost, PriorityBoost off, EcoQoS opt-out & QPC spin-tail',
+      summary: 'Dynamic Win11 EcoQoS, P-core affinity pinning (SetThreadAffinityMask), SwitchToThread & 260us QPC spin-tail',
       content: timerRs,
     },
     {
       path: 'src/injector.rs',
       language: 'rust',
-      summary: 'Cached PreparedBatch [INPUT; 256] SendInput, cached virtual screen bounds & RealChildWindowFromPoint',
+      summary: 'Boxed PreparedBatch [INPUT; 512] SendInput & overflow-safe BackgroundClickCache',
       content: injectorRs,
     },
     {
       path: 'src/hooks.rs',
       language: 'rust',
-      summary: 'Dynamic WH_MOUSE_LL unhooking, TIME_CRITICAL GetAsyncKeyState poller & Esc fail-safe',
+      summary: 'Cache-padded CLICKER_ACTIVE, dynamic WH_KEYBOARD_LL + WH_MOUSE_LL unhooking & adaptive async poller',
       content: hooksRs,
     },
     {
@@ -357,7 +357,7 @@ export function generateRustCrate(config: HyperClickConfig): RustCrateFile[] {
     {
       path: 'src/config.rs',
       language: 'rust',
-      summary: 'HyperClickConfig, AtomicEngineConfig, presets, waypoints & HKCU Windows Autostart',
+      summary: 'HyperClickConfig, versioned AtomicEngineConfig, presets, waypoints & HKCU Windows Autostart',
       content: configRs,
     },
     {

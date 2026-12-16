@@ -74,12 +74,16 @@ test('estimateDeliveredCps scales cleanly for single, double, hold, and unlimite
     estimateDeliveredCps({ ...DEFAULT_HYPERCLICK_CONFIG, targetCps: 500, clickType: 'hold' }),
     1
   );
+  assert.equal(
+    estimateDeliveredCps({ ...DEFAULT_HYPERCLICK_CONFIG, targetCps: 50000, clickType: 'single' }),
+    50000
+  );
   assert.ok(
     estimateDeliveredCps({
       ...DEFAULT_HYPERCLICK_CONFIG,
       unlimitedAntiFreeze: true,
-      batchSize: 8,
-    }) >= 30000
+      batchSize: 256,
+    }) >= 500000
   );
   assert.equal(
     estimateDeliveredCps({

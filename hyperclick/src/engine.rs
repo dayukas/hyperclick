@@ -4,11 +4,12 @@ use crate::config::{
 };
 use crate::hooks::{is_clicker_active, set_clicker_active};
 use crate::injector::{
-    current_cursor_pos, play_toggle_cue, post_background_click, ButtonGuard, PreparedBatch,
+    current_cursor_pos, play_toggle_cue, post_background_click_cached, BackgroundClickCache,
+    ButtonGuard, PreparedBatch,
 };
 use crate::timer::{
-    optimize_engine_thread, optimize_unlimited_thread, qpc_now, ActivePrecisionGuard,
-    QpcHybridTimer,
+    optimize_engine_thread, optimize_unlimited_thread, qpc_now, yield_thread,
+    ActivePrecisionGuard, QpcHybridTimer,
 };
 use crate::window_filter::{
     find_target_hwnd, is_cursor_over_own_window, is_foreground_responsive, is_valid_window,
@@ -163,8 +164,7 @@ fn interruptible_wait_until(
     shutdown: &AtomicBool,
     active_started_at: Instant,
     telemetry: &EngineTelemetry,
-    expected_interval_mode: bool,
-    expected_interval_ms: u64,
+    expected_cfg_ver: u64,
 ) -> WaitOutcome {
     let guard_ticks = timer.us_to_ticks(30_000);
     let time_limit_on = cfg.time_limit_enabled.load(Ordering::Relaxed);
@@ -174,10 +174,7 @@ fn interruptible_wait_until(
         if shutdown.load(Ordering::Relaxed) || !is_clicker_active() {
             return WaitOutcome::Stopped;
         }
-        if cfg.interval_mode.load(Ordering::Relaxed) != expected_interval_mode
-            || (expected_interval_mode
-                && cfg.interval_ms.load(Ordering::Relaxed).clamp(50, 3_600_000)
-                    != expected_interval_ms)
+        if cfg.config_version.load(Ordering::Acquire) != expected_cfg_ver
             || is_unlimited_worker_eligible(cfg)
         {
             return WaitOutcome::ConfigUpdated;
@@ -317,8 +314,8 @@ fn tween_cursor_to(
     (true, true)
 }
 
-/// Dedicated burst worker with adaptive Win32k RIT backpressure and `IsHungAppWindow` safety
-/// so Unlimited Mode delivers ultra-high CPS without locking the cursor or freezing Windows.
+/// Dedicated zero-sleep spin-burst worker with QPC-gated safety checks, local click accumulation,
+/// and AIMD SendInput backpressure so Max Speed delivers maximum Rust CPS without freezing Windows.
 fn spawn_unlimited_worker(
     cfg: Arc<AtomicEngineConfig>,
     shutdown: Arc<AtomicBool>,
@@ -333,6 +330,10 @@ fn spawn_unlimited_worker(
 
             let timer = QpcHybridTimer::new();
             let cps_window_ticks = timer.us_to_ticks(100_000);
+            let safety_interval_ticks = timer.us_to_ticks(16_000);
+            let telemetry_flush_ticks = timer.us_to_ticks(25_000);
+            let yield_slice_ticks = timer.us_to_ticks(900);
+
             let mut precision = ActivePrecisionGuard::new();
             let mut prepared_batch = PreparedBatch::new();
             let mut window_filter = CachedWindowFilter::new();
@@ -356,57 +357,77 @@ fn spawn_unlimited_worker(
                 guard.ensure_released();
 
                 let active_started_at = Instant::now();
-                let mut cps_window_start = qpc_now();
+                let start_qpc = qpc_now();
+                let mut cps_window_start = start_qpc;
                 let mut cps_window_clicks = 0u64;
+                let mut pending_clicks = 0u64;
+                let mut last_telemetry_qpc = start_qpc;
+                let mut last_safety_qpc = start_qpc - safety_interval_ticks;
+                let mut last_yield_qpc = start_qpc;
                 let mut burst_cycles = 0u32;
+                let mut adaptive_cap = 256usize;
                 let mut window_allowed = true;
+                let mut cursor_over_own = false;
+                let mut last_checked_fixed: Option<(i32, i32)> = None;
+
+                let mut cached_cfg_ver = 0u64;
+                let mut click_limit_on = false;
+                let mut click_limit_target = 0u64;
+                let mut pos_mode = PositionMode::Cursor;
+                let mut fixed_xy = (960i32, 540i32);
+                let mut button = ClickButton::Left;
+                let mut target_batch = 64usize;
+                let mut corner_failsafe = false;
+                let mut time_limit_on = false;
+                let mut time_limit_secs = 60u64;
+                let mut window_filter_on = false;
 
                 while !shutdown.load(Ordering::Relaxed)
                     && is_clicker_active()
                     && !START_DELAY_ACTIVE.load(Ordering::Acquire)
-                    && is_unlimited_worker_eligible(&cfg)
                 {
-                    burst_cycles = burst_cycles.wrapping_add(1);
-                    if (burst_cycles & 2047) == 0 {
-                        prepared_batch.refresh_metrics();
+                    let cfg_ver = cfg.config_version.load(Ordering::Acquire);
+                    if cfg_ver != cached_cfg_ver {
+                        cached_cfg_ver = cfg_ver;
+                        if !is_unlimited_worker_eligible(&cfg) {
+                            break;
+                        }
+                        click_limit_on = cfg.click_limit_enabled.load(Ordering::Relaxed);
+                        click_limit_target = cfg.click_limit_count.load(Ordering::Relaxed);
+                        pos_mode = PositionMode::from_u8(cfg.position_mode.load(Ordering::Relaxed));
+                        fixed_xy = (
+                            cfg.fixed_x.load(Ordering::Relaxed),
+                            cfg.fixed_y.load(Ordering::Relaxed),
+                        );
+                        button = ClickButton::from_u8(cfg.button.load(Ordering::Relaxed));
+                        target_batch = (cfg.batch_size.load(Ordering::Relaxed) as usize).clamp(1, 256);
+                        corner_failsafe = cfg.corner_failsafe.load(Ordering::Relaxed);
+                        time_limit_on = cfg.time_limit_enabled.load(Ordering::Relaxed);
+                        time_limit_secs = cfg.time_limit_secs.load(Ordering::Relaxed).max(1);
+                        window_filter_on = cfg.window_filter_enabled.load(Ordering::Relaxed);
                     }
 
-                    if cfg.corner_failsafe.load(Ordering::Relaxed) && (burst_cycles & 31) == 0 {
-                        let (cx, cy) = current_cursor_pos();
-                        if cx >= 0 && cx <= 4 && cy >= 0 && cy <= 4 {
+                    burst_cycles = burst_cycles.wrapping_add(1);
+                    let loop_qpc = qpc_now();
+
+                    if click_limit_on {
+                        let current_total = telemetry
+                            .total_clicks
+                            .0
+                            .load(Ordering::Relaxed)
+                            .saturating_add(pending_clicks);
+                        if current_total >= click_limit_target {
+                            if pending_clicks > 0 {
+                                telemetry
+                                    .total_clicks
+                                    .0
+                                    .fetch_add(pending_clicks, Ordering::Relaxed);
+                                pending_clicks = 0;
+                            }
                             guard.ensure_released();
                             set_clicker_active(false);
                             break;
                         }
-                    }
-
-                    if cfg.time_limit_enabled.load(Ordering::Relaxed) {
-                        if (burst_cycles & 31) == 0 {
-                            let limit_secs = cfg.time_limit_secs.load(Ordering::Relaxed).max(1);
-                            let elapsed = active_started_at.elapsed().as_secs();
-                            if elapsed >= limit_secs {
-                                telemetry.time_remaining_secs.0.store(0, Ordering::Relaxed);
-                                guard.ensure_released();
-                                set_clicker_active(false);
-                                break;
-                            }
-                            telemetry
-                                .time_remaining_secs
-                                .0
-                                .store(limit_secs - elapsed, Ordering::Relaxed);
-                        }
-                    } else if (burst_cycles & 63) == 0 {
-                        telemetry.time_remaining_secs.0.store(0, Ordering::Relaxed);
-                    }
-
-                    let click_limit_on = cfg.click_limit_enabled.load(Ordering::Relaxed);
-                    if click_limit_on
-                        && telemetry.total_clicks.0.load(Ordering::Relaxed)
-                            >= cfg.click_limit_count.load(Ordering::Relaxed)
-                    {
-                        guard.ensure_released();
-                        set_clicker_active(false);
-                        break;
                     }
 
                     let filter_ver = cfg.filter_version.load(Ordering::Acquire);
@@ -415,106 +436,198 @@ fn spawn_unlimited_worker(
                             window_filter.update_patterns(filter_ver, &strings.0, &strings.1);
                             cached_filter_version = filter_ver;
                             window_allowed = true;
+                            last_safety_qpc = loop_qpc - safety_interval_ticks;
                         }
                     }
 
-                    if cfg.window_filter_enabled.load(Ordering::Relaxed) {
-                        if (burst_cycles & 31) == 0 || !window_allowed {
-                            window_allowed = window_filter.is_foreground_allowed();
+                    // Gate kernel/UI safety checks at ~62.5 Hz (16 ms) via QPC instead of per-burst syscalls
+                    let run_safety = loop_qpc - last_safety_qpc >= safety_interval_ticks
+                        || (pos_mode == PositionMode::Fixed
+                            && last_checked_fixed != Some(fixed_xy));
+
+                    if run_safety {
+                        last_safety_qpc = loop_qpc;
+                        if (burst_cycles & 255) == 0 {
+                            prepared_batch.refresh_metrics();
                         }
-                        if !window_allowed {
-                            timer.sleep_micros(2_000);
+
+                        if corner_failsafe {
+                            let (cx, cy) = current_cursor_pos();
+                            if cx >= 0 && cx <= 4 && cy >= 0 && cy <= 4 {
+                                guard.ensure_released();
+                                set_clicker_active(false);
+                                break;
+                            }
+                        }
+
+                        if time_limit_on {
+                            let elapsed = active_started_at.elapsed().as_secs();
+                            if elapsed >= time_limit_secs {
+                                telemetry.time_remaining_secs.0.store(0, Ordering::Relaxed);
+                                guard.ensure_released();
+                                set_clicker_active(false);
+                                break;
+                            }
+                            telemetry
+                                .time_remaining_secs
+                                .0
+                                .store(time_limit_secs - elapsed, Ordering::Relaxed);
+                        } else {
+                            telemetry.time_remaining_secs.0.store(0, Ordering::Relaxed);
+                        }
+
+                        if window_filter_on {
+                            window_allowed = window_filter.is_foreground_allowed();
+                        } else {
+                            window_allowed = true;
+                        }
+
+                        if !is_foreground_responsive() {
+                            if pending_clicks > 0 {
+                                telemetry
+                                    .total_clicks
+                                    .0
+                                    .fetch_add(pending_clicks, Ordering::Relaxed);
+                                pending_clicks = 0;
+                            }
+                            telemetry.live_cps.0.store(0, Ordering::Relaxed);
+                            timer.sleep_micros(12_000);
+                            let after_hang = qpc_now();
+                            cps_window_start = after_hang;
+                            cps_window_clicks = 0;
+                            last_safety_qpc = after_hang - safety_interval_ticks;
                             continue;
                         }
-                    } else {
-                        window_allowed = true;
+
+                        cursor_over_own = if pos_mode != PositionMode::Sequence {
+                            last_checked_fixed = (pos_mode == PositionMode::Fixed).then_some(fixed_xy);
+                            is_cursor_over_own_window(last_checked_fixed)
+                        } else {
+                            false
+                        };
                     }
 
-                    // Pause cleanly if target window hangs or user is dragging/resizing a window
-                    if (burst_cycles & 15) == 0 && !is_foreground_responsive() {
-                        timer.sleep_micros(15_000);
-                        cps_window_start = qpc_now();
+                    if !window_allowed {
+                        if pending_clicks > 0 {
+                            telemetry
+                                .total_clicks
+                                .0
+                                .fetch_add(pending_clicks, Ordering::Relaxed);
+                            pending_clicks = 0;
+                        }
+                        telemetry.live_cps.0.store(0, Ordering::Relaxed);
+                        timer.sleep_micros(2_000);
+                        let after_wait = qpc_now();
+                        cps_window_start = after_wait;
                         cps_window_clicks = 0;
+                        last_safety_qpc = after_wait - safety_interval_ticks;
                         continue;
                     }
 
-                    let button = ClickButton::from_u8(cfg.button.load(Ordering::Relaxed));
-                    let pos_mode = PositionMode::from_u8(cfg.position_mode.load(Ordering::Relaxed));
-                    // Cap single SendInput burst to 64 clicks (128 INPUT entries) so RIT lock hold stays sub-millisecond
-                    let batch = (cfg.batch_size.load(Ordering::Relaxed) as usize).clamp(1, 64);
-                    let fixed_xy = (
-                        cfg.fixed_x.load(Ordering::Relaxed),
-                        cfg.fixed_y.load(Ordering::Relaxed),
-                    );
-
-                    // Skip clicking if pointer hovers over HyperClick's own window
-                    if pos_mode != PositionMode::Sequence
-                        && is_cursor_over_own_window((pos_mode == PositionMode::Fixed).then_some(fixed_xy))
-                    {
+                    if cursor_over_own {
+                        if pending_clicks > 0 {
+                            telemetry
+                                .total_clicks
+                                .0
+                                .fetch_add(pending_clicks, Ordering::Relaxed);
+                            pending_clicks = 0;
+                        }
+                        telemetry.live_cps.0.store(0, Ordering::Relaxed);
                         timer.sleep_micros(20_000);
+                        let after_own = qpc_now();
+                        cps_window_start = after_own;
+                        cps_window_clicks = 0;
+                        last_safety_qpc = after_own - safety_interval_ticks;
                         continue;
                     }
 
+                    let batch = target_batch.min(adaptive_cap).max(1);
                     let count = if click_limit_on {
-                        let rem = cfg
-                            .click_limit_count
-                            .load(Ordering::Relaxed)
-                            .saturating_sub(telemetry.total_clicks.0.load(Ordering::Relaxed))
+                        let rem = click_limit_target
+                            .saturating_sub(
+                                telemetry
+                                    .total_clicks
+                                    .0
+                                    .load(Ordering::Relaxed)
+                                    .saturating_add(pending_clicks),
+                            )
                             .max(1) as usize;
                         batch.min(rem)
                     } else {
                         batch
                     };
 
-                    let send_start = qpc_now();
-                    let (dispatched, blocked) = if pos_mode == PositionMode::Sequence {
-                        let wp_ver = cfg.waypoints_version.load(Ordering::Acquire);
-                        if wp_ver != cached_wp_version {
-                            if let Ok(wps) = cfg.waypoints.read() {
-                                cached_waypoints = wps.clone();
-                                cached_wp_version = wp_ver;
-                            }
-                        }
-                        let (is_fixed, target_xy) = if let Some(wp) = cached_waypoints
-                            .get(waypoint_idx % cached_waypoints.len().max(1))
-                            .copied()
-                        {
-                            waypoint_idx = waypoint_idx.wrapping_add(1);
-                            (true, (wp.x, wp.y))
-                        } else {
-                            (false, fixed_xy)
-                        };
-                        let (sent, uipi) = guard.send_prepared_batch(
-                            &mut prepared_batch,
-                            button,
-                            count,
-                            is_fixed,
-                            target_xy,
-                            None,
-                        );
-                        (sent as u64, uipi)
-                    } else {
-                        let is_fixed = pos_mode == PositionMode::Fixed;
-                        let slice = prepared_batch.slice_for(button, count, is_fixed, fixed_xy);
-                        let inserted = guard.send_raw_slice(slice);
-                        if inserted == 0 {
-                            (0u64, true)
-                        } else {
-                            ((inserted as u64) / 2, false)
-                        }
-                    };
-                    let send_us = timer.ticks_to_us(qpc_now() - send_start);
-
-                    telemetry.uipi_blocked.0.store(blocked, Ordering::Relaxed);
-                    if dispatched > 0 {
-                        telemetry
-                            .total_clicks
-                            .0
-                            .fetch_add(dispatched, Ordering::Relaxed);
-                        cps_window_clicks += dispatched;
+                    if shutdown.load(Ordering::Relaxed) || !is_clicker_active() {
+                        break;
                     }
 
+                    let send_start = if run_safety { qpc_now() } else { loop_qpc };
+                    let (dispatched, expected_clicks, blocked, partial_raw) =
+                        if pos_mode == PositionMode::Sequence {
+                            let wp_ver = cfg.waypoints_version.load(Ordering::Acquire);
+                            if wp_ver != cached_wp_version {
+                                if let Ok(wps) = cfg.waypoints.read() {
+                                    cached_waypoints = wps.clone();
+                                    cached_wp_version = wp_ver;
+                                }
+                            }
+                            let (is_fixed, target_xy) = if let Some(wp) = cached_waypoints
+                                .get(waypoint_idx % cached_waypoints.len().max(1))
+                                .copied()
+                            {
+                                waypoint_idx = waypoint_idx.wrapping_add(1);
+                                (true, (wp.x, wp.y))
+                            } else {
+                                (false, fixed_xy)
+                            };
+                            let (sent, uipi) = guard.send_prepared_batch(
+                                &mut prepared_batch,
+                                button,
+                                count,
+                                is_fixed,
+                                target_xy,
+                                None,
+                            );
+                            (sent as u64, count as u64, uipi, false)
+                        } else {
+                            let is_fixed = pos_mode == PositionMode::Fixed;
+                            let slice = prepared_batch.slice_for(button, count, is_fixed, fixed_xy);
+                            let inserted = guard.send_raw_slice(slice);
+                            let uipi = inserted == 0;
+                            let sent = (inserted as u64) / 2;
+                            let partial = !uipi && (inserted as usize) < slice.len();
+                            (sent, count as u64, uipi, partial)
+                        };
                     let now_qpc = qpc_now();
+                    let send_us = timer.ticks_to_us(now_qpc - send_start);
+
+                    if dispatched > 0 {
+                        cps_window_clicks += dispatched;
+                        pending_clicks += dispatched;
+                        if now_qpc - last_telemetry_qpc >= telemetry_flush_ticks
+                            || (click_limit_on
+                                && telemetry
+                                    .total_clicks
+                                    .0
+                                    .load(Ordering::Relaxed)
+                                    .saturating_add(pending_clicks)
+                                    >= click_limit_target)
+                        {
+                            telemetry
+                                .total_clicks
+                                .0
+                                .fetch_add(pending_clicks, Ordering::Relaxed);
+                            pending_clicks = 0;
+                            last_telemetry_qpc = now_qpc;
+                        }
+                    }
+
+                    if blocked {
+                        telemetry.uipi_blocked.0.store(true, Ordering::Relaxed);
+                    } else if (burst_cycles & 31) == 0 {
+                        telemetry.uipi_blocked.0.store(false, Ordering::Relaxed);
+                    }
+
                     let window_ticks = now_qpc - cps_window_start;
                     if window_ticks >= cps_window_ticks {
                         let elapsed_secs = timer.ticks_to_secs(window_ticks);
@@ -526,20 +639,44 @@ fn spawn_unlimited_worker(
                         cps_window_clicks = 0;
                     }
 
-                    // Adaptive WaitableTimer pacing (zero CPU burn, keeps mouse & Windows smooth):
-                    if blocked || send_us > 450 {
+                    // Zero-sleep AIMD anti-freeze controller: flat-out up to 256x when RIT is clear,
+                    // halving and sleeping only on UIPI block, partial insert, or >1200 us kernel stall.
+                    let partial_insert = partial_raw || (!blocked && dispatched < expected_clicks);
+                    if blocked {
+                        adaptive_cap = (adaptive_cap / 2).max(1);
                         timer.sleep_micros(1_200);
-                    } else if send_us > 200 || (burst_cycles & 7) == 0 {
-                        timer.sleep_micros(150);
+                    } else if partial_insert || send_us > 1_200 {
+                        adaptive_cap = (adaptive_cap / 2).max(1);
+                        if send_us > 2_000 {
+                            timer.sleep_micros(450);
+                        } else {
+                            timer.sleep_micros(180);
+                        }
+                        last_yield_qpc = qpc_now();
                     } else {
-                        timer.sleep_micros(80);
+                        if (burst_cycles & 1) == 0 && adaptive_cap < target_batch {
+                            adaptive_cap = (adaptive_cap + 32).min(target_batch);
+                        }
+                        if now_qpc - last_yield_qpc >= yield_slice_ticks
+                            || (burst_cycles & 63) == 0
+                        {
+                            yield_thread();
+                            last_yield_qpc = qpc_now();
+                        }
                     }
                 }
 
+                if pending_clicks > 0 {
+                    telemetry
+                        .total_clicks
+                        .0
+                        .fetch_add(pending_clicks, Ordering::Relaxed);
+                }
                 guard.ensure_released();
                 drop(guard);
                 precision.set_active(false);
                 waypoint_idx = 0;
+                yield_thread();
                 if !is_clicker_active() {
                     telemetry.live_cps.0.store(0, Ordering::Relaxed);
                     telemetry.time_remaining_secs.0.store(0, Ordering::Relaxed);
@@ -580,15 +717,23 @@ pub fn spawn_engine_thread(
             let mut cached_waypoints: Vec<ClickWaypoint> = Vec::new();
             let mut cached_wp_version = 0u64;
             let mut waypoint_idx = 0usize;
+            let mut bg_cache = BackgroundClickCache::default();
+            let mut bg_adaptive_cap = 256usize;
+            let mut bg_clean_cycles = 0u32;
+            let mut micro_residual: f64 = 0.0;
             let mut was_active = false;
             let mut cycle_counter = 0u32;
             let mut wander_offset = (0i32, 0i32);
             let mut clicks_since_pause = 0u64;
             let mut next_pause_at = fastrand::u64(45..=95);
 
+            let safety_interval_ticks = timer.us_to_ticks(16_000);
             let max_lag_ticks = timer.us_to_ticks(5_000);
             let mut next_tick = qpc_now();
-            let mut cps_window_start = qpc_now();
+            let mut cps_window_start = next_tick;
+            let mut last_safety_qpc = next_tick - safety_interval_ticks;
+            let mut cursor_over_own = false;
+            let mut last_checked_fixed: Option<(i32, i32)> = None;
             let mut cps_window_clicks = 0u64;
             let mut active_started_at = Instant::now();
 
@@ -603,11 +748,13 @@ pub fn spawn_engine_thread(
                         START_DELAY_ACTIVE.store(false, Ordering::Release);
                         dispatch_guard.lock().ensure_released();
                         precision.set_active(false);
+                        telemetry.live_cps.0.store(0, Ordering::Relaxed);
                         telemetry.time_remaining_secs.0.store(0, Ordering::Relaxed);
                         telemetry.delay_remaining_ms.0.store(0, Ordering::Relaxed);
                         wander_offset = (0, 0);
                         waypoint_idx = 0;
                         clicks_since_pause = 0;
+                        yield_thread();
                     } else {
                         waypoint_idx = 0;
                         wander_offset = (0, 0);
@@ -665,6 +812,8 @@ pub fn spawn_engine_thread(
                     std::thread::park();
                     next_tick = qpc_now();
                     cps_window_start = next_tick;
+                    last_safety_qpc = next_tick - safety_interval_ticks;
+                    last_checked_fixed = None;
                     cps_window_clicks = 0;
                     continue;
                 }
@@ -672,9 +821,11 @@ pub fn spawn_engine_thread(
                 if is_unlimited_worker_eligible(&cfg) {
                     precision.set_active(false);
                     wake_unlimited_worker();
-                    std::thread::park_timeout(Duration::from_millis(25));
+                    std::thread::park();
                     next_tick = qpc_now();
                     cps_window_start = next_tick;
+                    last_safety_qpc = next_tick - safety_interval_ticks;
+                    last_checked_fixed = None;
                     cps_window_clicks = 0;
                     continue;
                 }
@@ -685,6 +836,7 @@ pub fn spawn_engine_thread(
                     prepared_batch.refresh_metrics();
                 }
 
+                let cycle_cfg_ver = cfg.config_version.load(Ordering::Acquire);
                 let mode = ClickMode::from_u8(cfg.mode.load(Ordering::Relaxed));
                 let target_cps = cfg.target_cps.load(Ordering::Relaxed);
                 let interval_mode = cfg.interval_mode.load(Ordering::Relaxed);
@@ -747,16 +899,28 @@ pub fn spawn_engine_thread(
                     && !window_filter.is_foreground_allowed()
                 {
                     dispatch_guard.lock().ensure_released();
+                    telemetry.live_cps.0.store(0, Ordering::Relaxed);
                     timer.sleep_micros(4_000);
                     next_tick = qpc_now();
+                    cps_window_start = next_tick;
+                    cps_window_clicks = 0;
                     continue;
                 }
 
-                // Avoid choking a stalled target window or interrupting window drag/resize loops
-                if (!fast_path || (cycle_counter & 15) == 0) && !is_foreground_responsive() {
-                    timer.sleep_micros(15_000);
-                    next_tick = qpc_now();
-                    continue;
+                let now_cycle_qpc = qpc_now();
+                let run_safety = now_cycle_qpc - last_safety_qpc >= safety_interval_ticks;
+                if run_safety {
+                    last_safety_qpc = now_cycle_qpc;
+                    // Avoid choking a stalled target window or interrupting window drag/resize loops
+                    if !is_foreground_responsive() {
+                        telemetry.live_cps.0.store(0, Ordering::Relaxed);
+                        timer.sleep_micros(15_000);
+                        next_tick = qpc_now();
+                        cps_window_start = next_tick;
+                        last_safety_qpc = next_tick - safety_interval_ticks;
+                        cps_window_clicks = 0;
+                        continue;
+                    }
                 }
 
                 let wp_ver = cfg.waypoints_version.load(Ordering::Acquire);
@@ -809,6 +973,7 @@ pub fn spawn_engine_thread(
                         (dx != 0 || dy != 0).then_some((dx, dy))
                     }
                 } else {
+                    wander_offset = (0, 0);
                     None
                 };
                 if pos_mode == PositionMode::Sequence && cached_waypoints.is_empty() {
@@ -816,11 +981,21 @@ pub fn spawn_engine_thread(
                 }
                 let fixed_opt = is_fixed.then_some(target_xy);
 
-                if mode != ClickMode::BackgroundHwnd && is_cursor_over_own_window(fixed_opt) {
-                    dispatch_guard.lock().ensure_released();
-                    timer.sleep_micros(20_000);
-                    next_tick = qpc_now();
-                    continue;
+                if mode != ClickMode::BackgroundHwnd {
+                    if run_safety || fixed_opt != last_checked_fixed {
+                        last_checked_fixed = fixed_opt;
+                        cursor_over_own = is_cursor_over_own_window(fixed_opt);
+                    }
+                    if cursor_over_own {
+                        dispatch_guard.lock().ensure_released();
+                        telemetry.live_cps.0.store(0, Ordering::Relaxed);
+                        timer.sleep_micros(20_000);
+                        next_tick = qpc_now();
+                        cps_window_start = next_tick;
+                        last_safety_qpc = next_tick - safety_interval_ticks;
+                        cps_window_clicks = 0;
+                        continue;
+                    }
                 }
 
                 if mode != ClickMode::BackgroundHwnd
@@ -879,18 +1054,21 @@ pub fn spawn_engine_thread(
                     base_pulses
                 };
 
-                // Coalesce ultra-high CPS (>1000 CPS) into 1ms micro-batches when on fast path
-                // so we hit exact target CPS with ~1000 syscalls/sec and zero RIT/cursor lag.
+                // Coalesce high CPS (>=1000 CPS) into 2-4ms micro-batches with exact fractional residual
+                // so target rates like 1,000, 1,500, or 25,000 CPS lock dead-on with minimal syscalls.
                 let can_micro_batch = mode != ClickMode::BackgroundHwnd
                     && !interval_mode
-                    && target_cps > 1000
+                    && target_cps >= 1000
                     && !gaussian
                     && (duty == 0 || target_cps >= 2000)
                     && pos_mode != PositionMode::Sequence;
 
                 let micro_batch_clicks = if can_micro_batch {
-                    let ideal_clicks =
-                        (((target_cps / 1000) as usize).clamp(1, 32) * base_pulses).min(64);
+                    let window_secs = if target_cps >= 2000 { 0.004 } else { 0.002 };
+                    let exact_cycles = (target_cps as f64) * window_secs + micro_residual;
+                    let cycles_i = exact_cycles.floor().clamp(1.0, 256.0) as usize;
+                    micro_residual = (exact_cycles - (cycles_i as f64)).clamp(0.0, 1.0);
+                    let ideal_clicks = (cycles_i * base_pulses).min(256);
                     if click_limit_on {
                         let rem = cfg
                             .click_limit_count
@@ -902,6 +1080,7 @@ pub fn spawn_engine_thread(
                         ideal_clicks
                     }
                 } else {
+                    micro_residual = 0.0;
                     pulses_per_cycle
                 };
 
@@ -909,6 +1088,9 @@ pub fn spawn_engine_thread(
                     compute_cycle_wait_us(target_cps, interval_mode, interval_ms, duty, false);
                 let mut used_atomic_fast_path = false;
                 let mut high_send_latency = false;
+                let bg_unlimited =
+                    mode == ClickMode::BackgroundHwnd && cfg.unlimited_anti_freeze.load(Ordering::Relaxed);
+                let cached_metrics = prepared_batch.screen_metrics();
 
                 let (dispatched, blocked) = match mode {
                     ClickMode::BackgroundHwnd => {
@@ -921,9 +1103,33 @@ pub fn spawn_engine_thread(
                             found
                         };
                         if let Some(hwnd) = target_hwnd {
-                            post_background_click(hwnd, button, pulses_per_cycle, fixed_opt);
+                            let bg_count = if bg_unlimited {
+                                (cfg.batch_size.load(Ordering::Relaxed) as usize)
+                                    .clamp(1, 256)
+                                    .min(bg_adaptive_cap)
+                                    .max(1)
+                            } else {
+                                pulses_per_cycle
+                            };
+                            let (posted, queue_full) = post_background_click_cached(
+                                hwnd,
+                                button,
+                                bg_count,
+                                fixed_opt,
+                                &mut bg_cache,
+                            );
+                            if queue_full {
+                                bg_adaptive_cap = (bg_adaptive_cap / 2).max(1);
+                                bg_clean_cycles = 0;
+                                high_send_latency = true;
+                            } else if bg_unlimited {
+                                bg_clean_cycles = bg_clean_cycles.wrapping_add(1);
+                                if (bg_clean_cycles & 3) == 0 && bg_adaptive_cap < 256 {
+                                    bg_adaptive_cap = (bg_adaptive_cap + 8).min(256);
+                                }
+                            }
                             used_atomic_fast_path = true;
-                            (pulses_per_cycle as u64, false)
+                            (posted as u64, false)
                         } else {
                             (0, false)
                         }
@@ -962,7 +1168,12 @@ pub fn spawn_engine_thread(
                                 let step_move = if p == 0 { rel_move_opt } else { None };
                                 {
                                     let guard = dispatch_guard.lock();
-                                    if !guard.send_down(button, fixed_opt, step_move) {
+                                    if !guard.send_down_with_metrics(
+                                        button,
+                                        fixed_opt,
+                                        step_move,
+                                        Some(cached_metrics),
+                                    ) {
                                         any_blocked = true;
                                         break;
                                     }
@@ -976,8 +1187,7 @@ pub fn spawn_engine_thread(
                                         &shutdown,
                                         active_started_at,
                                         &telemetry,
-                                        interval_mode,
-                                        interval_ms,
+                                        cycle_cfg_ver,
                                     )
                                 } else {
                                     timer.wait_until(hold_deadline);
@@ -985,7 +1195,11 @@ pub fn spawn_engine_thread(
                                 };
                                 {
                                     let guard = dispatch_guard.lock();
-                                    guard.send_up(button, fixed_opt);
+                                    guard.send_up_with_metrics(
+                                        button,
+                                        fixed_opt,
+                                        Some(cached_metrics),
+                                    );
                                 }
                                 fired += 1;
                                 if hold_res != WaitOutcome::Reached {
@@ -1035,11 +1249,15 @@ pub fn spawn_engine_thread(
                 }
 
                 let cycle_clicks = if can_micro_batch {
-                    (micro_batch_clicks / base_pulses).max(1) as f64
+                    (micro_batch_clicks / base_pulses.max(1)).max(1) as f64
                 } else {
                     1.0
                 };
-                let full_period_us = ((click_us + wait_base_us) * cycle_clicks).round() as u64;
+                let full_period_us = if bg_unlimited {
+                    0
+                } else {
+                    ((click_us + wait_base_us) * cycle_clicks).round() as u64
+                };
                 let pause_target_us = if used_atomic_fast_path {
                     full_period_us
                 } else {
@@ -1070,8 +1288,7 @@ pub fn spawn_engine_thread(
                                 &shutdown,
                                 active_started_at,
                                 &telemetry,
-                                interval_mode,
-                                interval_ms,
+                                cycle_cfg_ver,
                             ) == WaitOutcome::ConfigUpdated
                             {
                                 next_tick = qpc_now();
@@ -1099,8 +1316,7 @@ pub fn spawn_engine_thread(
                                 &shutdown,
                                 active_started_at,
                                 &telemetry,
-                                interval_mode,
-                                interval_ms,
+                                cycle_cfg_ver,
                             ) == WaitOutcome::ConfigUpdated
                             {
                                 next_tick = qpc_now();
@@ -1110,6 +1326,9 @@ pub fn spawn_engine_thread(
                         }
                     }
                 } else {
+                    if bg_unlimited && (cycle_counter & 7) == 0 {
+                        yield_thread();
+                    }
                     next_tick = qpc_now();
                 }
             }

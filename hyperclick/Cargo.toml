@@ -1,6 +1,6 @@
 [package]
 name = "hyperclick"
-version = "0.8.3"
+version = "0.8.4"
 edition = "2021"
 description = "Ultra-fast, lock-free pure-black Windows auto-clicker in Rust with P-Core MMCSS affinity"
 license = "MIT"

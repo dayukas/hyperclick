@@ -1,12 +1,13 @@
 use crate::config::{TriggerMode, HYPERCLICK_EXTRA_INFO};
 use crate::timer::optimize_hook_thread;
 use eframe::egui;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, AtomicU32, AtomicU64, Ordering};
 use std::sync::OnceLock;
-use windows::Win32::Foundation::{CloseHandle, HINSTANCE, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HINSTANCE, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Threading::{
-    CreateWaitableTimerExW, GetCurrentThreadId, SetWaitableTimer, WaitForSingleObject,
-    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, INFINITE, TIMER_ALL_ACCESS,
+    CreateEventW, CreateWaitableTimerExW, GetCurrentThreadId, SetEvent, SetWaitableTimer,
+    WaitForMultipleObjects, WaitForSingleObject, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, INFINITE,
+    TIMER_ALL_ACCESS,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -23,7 +24,6 @@ const WM_APP_SYNC_HOOKS: u32 = WM_APP + 1;
 struct CachePaddedBool(AtomicBool);
 
 struct HookShared {
-    active: CachePaddedBool,
     key_is_down: CachePaddedBool,
     running: AtomicBool,
     trigger_mode_hold: AtomicBool,
@@ -43,8 +43,10 @@ struct HookShared {
     picked_y: AtomicI32,
 }
 
+static CLICKER_ACTIVE: CachePaddedBool = CachePaddedBool(AtomicBool::new(false));
 static HOOK_SHARED: OnceLock<HookShared> = OnceLock::new();
 static HOOK_THREAD_ID: AtomicU32 = AtomicU32::new(0);
+static ASYNC_WAKE_EVENT: AtomicIsize = AtomicIsize::new(0);
 static UI_CTX: OnceLock<egui::Context> = OnceLock::new();
 
 pub fn register_ui_context(ctx: egui::Context) {
@@ -67,11 +69,33 @@ fn monotonic_ms() -> u64 {
         .as_millis() as u64
 }
 
+#[inline]
+fn wake_async_poll() {
+    let raw = ASYNC_WAKE_EVENT.load(Ordering::Acquire);
+    if raw != 0 {
+        unsafe {
+            let _ = SetEvent(HANDLE(raw as *mut std::ffi::c_void));
+        }
+    }
+}
+
+#[inline(always)]
+fn need_keyboard_hook(s: &HookShared) -> bool {
+    !s.hotkey_is_mouse.load(Ordering::Acquire)
+        || s.esc_failsafe.load(Ordering::Acquire)
+        || s.capturing_next.load(Ordering::Acquire)
+        || s.picking_coord.load(Ordering::Acquire)
+}
+
 #[inline(always)]
 fn need_mouse_hook(s: &HookShared) -> bool {
-    let same_mouse_trigger = s.hotkey_is_mouse.load(Ordering::Acquire)
+    let is_mouse = s.hotkey_is_mouse.load(Ordering::Acquire);
+    let same_mouse_trigger = is_mouse
         && s.hotkey_vk.load(Ordering::Acquire) == s.injected_button_vk.load(Ordering::Acquire);
+    // Keep WH_MOUSE_LL armed while idle on mouse triggers for 0ms start, then unhook during bursts
+    // (unless trigger button == injected button) so RIT stays hook-free at 50,000+ CPS.
     same_mouse_trigger
+        || (is_mouse && !CLICKER_ACTIVE.0.load(Ordering::Acquire))
         || s.capturing_next.load(Ordering::Acquire)
         || s.picking_coord.load(Ordering::Acquire)
 }
@@ -88,19 +112,16 @@ fn request_hook_sync() {
 
 #[inline(always)]
 pub fn is_clicker_active() -> bool {
-    HOOK_SHARED
-        .get()
-        .map(|s| s.active.0.load(Ordering::Acquire))
-        .unwrap_or(false)
+    CLICKER_ACTIVE.0.load(Ordering::Acquire)
 }
 
 pub fn set_clicker_active(value: bool) {
-    if let Some(s) = HOOK_SHARED.get() {
-        let prev = s.active.0.swap(value, Ordering::AcqRel);
-        if prev != value {
-            crate::engine::wake_workers();
-            request_ui_repaint();
-        }
+    let prev = CLICKER_ACTIVE.0.swap(value, Ordering::AcqRel);
+    if prev != value {
+        crate::engine::wake_workers();
+        wake_async_poll();
+        request_hook_sync();
+        request_ui_repaint();
     }
 }
 
@@ -110,6 +131,7 @@ pub fn shutdown_hooks() {
         s.running.store(false, Ordering::Release);
     }
     crate::engine::wake_workers();
+    wake_async_poll();
     let tid = HOOK_THREAD_ID.swap(0, Ordering::AcqRel);
     if tid != 0 {
         unsafe {
@@ -142,10 +164,12 @@ pub fn update_hook_binding(
 
 pub fn begin_hotkey_capture() {
     if let Some(s) = HOOK_SHARED.get() {
+        s.picking_coord.store(false, Ordering::Release);
         s.captured_ready.store(false, Ordering::Release);
         s.capture_armed.store(false, Ordering::Release);
         s.capture_started_ms.store(monotonic_ms(), Ordering::Release);
         s.capturing_next.store(true, Ordering::Release);
+        wake_async_poll();
         request_hook_sync();
     }
 }
@@ -169,10 +193,19 @@ pub fn poll_captured_hotkey() -> Option<(u32, bool, String)> {
 
 pub fn begin_coord_pick() {
     if let Some(s) = HOOK_SHARED.get() {
+        s.capturing_next.store(false, Ordering::Release);
+        s.capture_armed.store(false, Ordering::Release);
         s.picked_ready.store(false, Ordering::Release);
         s.picking_coord.store(true, Ordering::Release);
         request_hook_sync();
     }
+}
+
+pub fn is_picking_coord() -> bool {
+    HOOK_SHARED
+        .get()
+        .map(|s| s.picking_coord.load(Ordering::Acquire))
+        .unwrap_or(false)
 }
 
 pub fn poll_picked_coord() -> Option<(i32, i32)> {
@@ -255,7 +288,8 @@ fn is_mouse_vk(vk: u32) -> bool {
 fn accept_captured_vk(s: &HookShared, vk: u32, is_mouse: bool) {
     if s.capturing_next.swap(false, Ordering::AcqRel) {
         s.capture_armed.store(false, Ordering::Release);
-        s.key_is_down.0.store(false, Ordering::Release);
+        // Key/button is physically down right now; mark true so release doesn't false-trigger Toggle
+        s.key_is_down.0.store(true, Ordering::Release);
         s.captured_vk.store(vk, Ordering::Release);
         s.captured_is_mouse.store(is_mouse, Ordering::Release);
         s.hotkey_vk.store(vk, Ordering::Release);
@@ -274,7 +308,6 @@ pub fn spawn_hook_thread(
     injected_button_vk: u32,
 ) {
     let _ = HOOK_SHARED.set(HookShared {
-        active: CachePaddedBool(AtomicBool::new(false)),
         key_is_down: CachePaddedBool(AtomicBool::new(false)),
         running: AtomicBool::new(true),
         trigger_mode_hold: AtomicBool::new(trigger_mode == TriggerMode::Hold),
@@ -302,13 +335,18 @@ pub fn spawn_hook_thread(
             let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
             HOOK_THREAD_ID.store(GetCurrentThreadId(), Ordering::Release);
 
-            let kb_hook = SetWindowsHookExW(
-                WH_KEYBOARD_LL,
-                Some(keyboard_hook_proc),
-                HINSTANCE::default(),
-                0,
-            )
-            .ok();
+            let mut kb_hook: Option<HHOOK> = HOOK_SHARED
+                .get()
+                .filter(|s| need_keyboard_hook(s))
+                .and_then(|_| {
+                    SetWindowsHookExW(
+                        WH_KEYBOARD_LL,
+                        Some(keyboard_hook_proc),
+                        HINSTANCE::default(),
+                        0,
+                    )
+                    .ok()
+                });
             let mut ms_hook: Option<HHOOK> = HOOK_SHARED
                 .get()
                 .filter(|s| need_mouse_hook(s))
@@ -320,6 +358,21 @@ pub fn spawn_hook_thread(
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {
                 if msg.message == WM_APP_SYNC_HOOKS {
                     if let Some(s) = HOOK_SHARED.get() {
+                        let want_kb = need_keyboard_hook(s);
+                        if want_kb && kb_hook.is_none() {
+                            kb_hook = SetWindowsHookExW(
+                                WH_KEYBOARD_LL,
+                                Some(keyboard_hook_proc),
+                                HINSTANCE::default(),
+                                0,
+                            )
+                            .ok();
+                        } else if !want_kb {
+                            if let Some(h) = kb_hook.take() {
+                                let _ = UnhookWindowsHookEx(h);
+                            }
+                        }
+
                         let want_mouse = need_mouse_hook(s);
                         if want_mouse && ms_hook.is_none() {
                             ms_hook = SetWindowsHookExW(
@@ -362,24 +415,36 @@ pub fn spawn_hook_thread(
                 TIMER_ALL_ACCESS.0,
             )
             .ok();
+            let wake_evt = CreateEventW(None, false, false, None).ok();
+            if let Some(ev) = wake_evt {
+                ASYNC_WAKE_EVENT.store(ev.0 as isize, Ordering::Release);
+            }
 
             while let Some(s) = HOOK_SHARED.get() {
                 if !s.running.load(Ordering::Acquire) {
                     break;
                 }
 
-                // 1. Esc fail-safe works even if a fullscreen game swallows LL keyboard hooks
-                if s.esc_failsafe.load(Ordering::Acquire)
-                    && !s.capturing_next.load(Ordering::Acquire)
+                // 1. Esc cancels coordinate pick or stops active clicking even if fullscreen games swallow LL hooks
+                let capturing_now = s.capturing_next.load(Ordering::Acquire);
+                let esc_failsafe_on = s.esc_failsafe.load(Ordering::Acquire);
+                if !capturing_now
+                    && (esc_failsafe_on || s.picking_coord.load(Ordering::Acquire))
                     && GetAsyncKeyState(0x1B) < 0
-                    && s.active.0.swap(false, Ordering::AcqRel)
                 {
-                    crate::engine::wake_workers();
-                    request_ui_repaint();
+                    if s.picking_coord.swap(false, Ordering::AcqRel) {
+                        request_hook_sync();
+                        request_ui_repaint();
+                    }
+                    if esc_failsafe_on && CLICKER_ACTIVE.0.swap(false, Ordering::AcqRel) {
+                        crate::engine::wake_workers();
+                        request_hook_sync();
+                        request_ui_repaint();
+                    }
                 }
 
                 // 2. Capture any key or mouse button when hotkey listener is active
-                if s.capturing_next.load(Ordering::Acquire) {
+                if capturing_now {
                     if !s.capture_armed.load(Ordering::Acquire) {
                         let elapsed = monotonic_ms()
                             .saturating_sub(s.capture_started_ms.load(Ordering::Acquire));
@@ -395,8 +460,11 @@ pub fn spawn_hook_thread(
                         request_ui_repaint();
                     } else {
                         for vk in 0x01u32..=0xFEu32 {
-                            // Skip generic modifier VKs (0x10..=0x12) and reserved slots
-                            if matches!(vk, 0x03 | 0x07 | 0x0A | 0x0B | 0x0E..=0x12 | 0x1B | 0x5E | 0xFC..=0xFE) {
+                            // Skip generic modifier VKs (0x10..=0x12), VK_PACKET (0xE7), and reserved slots
+                            if matches!(
+                                vk,
+                                0x03 | 0x07 | 0x0A | 0x0B | 0x0E..=0x12 | 0x1B | 0x5E | 0xE7 | 0xFC..=0xFE
+                            ) {
                                 continue;
                             }
                             if GetAsyncKeyState(vk as i32) < 0 {
@@ -418,21 +486,39 @@ pub fn spawn_hook_thread(
 
                 let wait_100ns: i64 = if s.capturing_next.load(Ordering::Relaxed) {
                     -40_000 // 4 ms during hotkey capture
-                } else if s.active.0.load(Ordering::Relaxed) {
-                    -20_000 // 2 ms while clicking is active
+                } else if CLICKER_ACTIVE.0.load(Ordering::Relaxed) {
+                    let same_mouse_trigger = s.hotkey_is_mouse.load(Ordering::Relaxed)
+                        && s.hotkey_vk.load(Ordering::Relaxed)
+                            == s.injected_button_vk.load(Ordering::Relaxed);
+                    if s.esc_failsafe.load(Ordering::Relaxed)
+                        || (s.trigger_mode_hold.load(Ordering::Relaxed) && !same_mouse_trigger)
+                    {
+                        -10_000 // 1 ms while active for instant Hold release / Esc fail-safe
+                    } else {
+                        -150_000 // 15 ms in Toggle mode or hook-driven same-mouse trigger
+                    }
                 } else {
-                    -250_000 // 25 ms idle (ultra-low background wakeups)
+                    -500_000 // 50 ms idle (~20 Hz ultra-lite background sleep)
                 };
 
                 if let Some(h) = timer {
                     if SetWaitableTimer(h, &wait_100ns, 0, None, None, false).is_ok() {
-                        let _ = WaitForSingleObject(h, INFINITE);
+                        if let Some(ev) = wake_evt {
+                            let handles = [h, ev];
+                            let _ = WaitForMultipleObjects(&handles, false, INFINITE);
+                        } else {
+                            let _ = WaitForSingleObject(h, INFINITE);
+                        }
                         continue;
                     }
                 }
                 std::thread::sleep(std::time::Duration::from_micros((-wait_100ns / 10) as u64));
             }
 
+            ASYNC_WAKE_EVENT.store(0, Ordering::Release);
+            if let Some(ev) = wake_evt {
+                let _ = CloseHandle(ev);
+            }
             if let Some(h) = timer {
                 let _ = CloseHandle(h);
             }
@@ -449,16 +535,20 @@ fn handle_trigger_edge(s: &HookShared, is_down: bool) {
     }
 
     if s.trigger_mode_hold.load(Ordering::Acquire) {
-        let prev = s.active.0.swap(is_down, Ordering::AcqRel);
+        let prev = CLICKER_ACTIVE.0.swap(is_down, Ordering::AcqRel);
         if prev != is_down {
             crate::engine::wake_workers();
+            wake_async_poll();
+            request_hook_sync();
             request_ui_repaint();
         }
     } else if is_down {
-        let prev = s.active.0.load(Ordering::Acquire);
+        let prev = CLICKER_ACTIVE.0.load(Ordering::Acquire);
         let next = !prev;
-        s.active.0.store(next, Ordering::Release);
+        CLICKER_ACTIVE.0.store(next, Ordering::Release);
         crate::engine::wake_workers();
+        wake_async_poll();
+        request_hook_sync();
         request_ui_repaint();
     }
 }
@@ -485,7 +575,7 @@ unsafe extern "system" fn keyboard_hook_proc(
                 && kb.vkCode == 0x1B
                 && s.esc_failsafe.load(Ordering::Acquire)
                 && !s.capturing_next.load(Ordering::Acquire)
-                && s.active.0.swap(false, Ordering::AcqRel)
+                && CLICKER_ACTIVE.0.swap(false, Ordering::AcqRel)
             {
                 crate::engine::wake_workers();
                 request_ui_repaint();

@@ -8,13 +8,14 @@ use windows::Win32::System::SystemInformation::{
 };
 use windows::Win32::System::Threading::{
     CreateWaitableTimerExW, GetCurrentProcess, GetCurrentThread, ProcessPowerThrottling,
-    SetPriorityClass, SetProcessInformation, SetThreadIdealProcessor, SetThreadInformation,
-    SetThreadPriority, SetThreadPriorityBoost, SetWaitableTimer, ThreadPowerThrottling,
-    WaitForSingleObject, ABOVE_NORMAL_PRIORITY_CLASS, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
-    INFINITE, PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION, PROCESS_POWER_THROTTLING_STATE,
-    THREAD_POWER_THROTTLING_EXECUTION_SPEED, THREAD_POWER_THROTTLING_STATE,
-    THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_HIGHEST, THREAD_PRIORITY_TIME_CRITICAL,
-    TIMER_ALL_ACCESS,
+    SetPriorityClass, SetProcessInformation, SetThreadAffinityMask, SetThreadIdealProcessor,
+    SetThreadInformation, SetThreadPriority, SetThreadPriorityBoost, SetWaitableTimer,
+    SwitchToThread, ThreadPowerThrottling, WaitForSingleObject, ABOVE_NORMAL_PRIORITY_CLASS,
+    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, INFINITE, NORMAL_PRIORITY_CLASS,
+    PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
+    PROCESS_POWER_THROTTLING_STATE, THREAD_POWER_THROTTLING_EXECUTION_SPEED,
+    THREAD_POWER_THROTTLING_STATE, THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_HIGHEST,
+    THREAD_PRIORITY_TIME_CRITICAL, TIMER_ALL_ACCESS,
 };
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
@@ -122,8 +123,36 @@ const AVRT_PRIORITY_NORMAL: i32 = 0;
 
 static ACTIVE_PRECISION_REFS: AtomicUsize = AtomicUsize::new(0);
 
-/// Scopes 0.5ms kernel timer precision strictly to active clicking sessions so
-/// idle/desktop performance, power draw, and DWM responsiveness stay unaffected.
+#[inline]
+unsafe fn apply_process_qos(high_perf: bool) {
+    let proc = GetCurrentProcess();
+    let prio = if high_perf {
+        ABOVE_NORMAL_PRIORITY_CLASS
+    } else {
+        NORMAL_PRIORITY_CLASS
+    };
+    let _ = SetPriorityClass(proc, prio);
+
+    let state = PROCESS_POWER_THROTTLING_STATE {
+        Version: 1,
+        ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED
+            | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
+        StateMask: if high_perf {
+            0
+        } else {
+            PROCESS_POWER_THROTTLING_EXECUTION_SPEED
+        },
+    };
+    let _ = SetProcessInformation(
+        proc,
+        ProcessPowerThrottling,
+        (&state as *const PROCESS_POWER_THROTTLING_STATE).cast(),
+        std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
+    );
+}
+
+/// Scopes 0.5ms kernel timer precision, ABOVE_NORMAL priority, and P-core QoS strictly to
+/// active clicking sessions so idle CPU/power draw and DWM responsiveness stay near zero.
 pub struct ActivePrecisionGuard {
     engaged: bool,
 }
@@ -141,6 +170,7 @@ impl ActivePrecisionGuard {
         if active {
             if ACTIVE_PRECISION_REFS.fetch_add(1, Ordering::AcqRel) == 0 {
                 unsafe {
+                    apply_process_qos(true);
                     let _ = timeBeginPeriod(1);
                     if let Some(nt) = load_ntdll() {
                         let mut actual_res: u32 = 0;
@@ -155,6 +185,7 @@ impl ActivePrecisionGuard {
                     let _ = (nt.set_timer_res)(5000, 0, &mut actual_res);
                 }
                 let _ = timeEndPeriod(1);
+                apply_process_qos(false);
             }
         }
     }
@@ -186,21 +217,10 @@ impl Drop for ThreadLatencyGuard {
 pub fn init_process_precision() {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        let proc = GetCurrentProcess();
-        // ABOVE_NORMAL keeps clicking crisp without ever starving DWM, games, or input drivers
-        let _ = SetPriorityClass(proc, ABOVE_NORMAL_PRIORITY_CLASS);
-
-        let state = PROCESS_POWER_THROTTLING_STATE {
-            Version: 1,
-            ControlMask: PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
-            StateMask: 0,
-        };
-        let _ = SetProcessInformation(
-            proc,
-            ProcessPowerThrottling,
-            (&state as *const PROCESS_POWER_THROTTLING_STATE).cast(),
-            std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
-        );
+        // Start in ultra-lite EcoQoS idle mode; ActivePrecisionGuard boosts on click start
+        apply_process_qos(false);
+        // Keep the UI thread off E-core power throttling so window restore & rendering never stutter
+        disable_thread_eco_qos(GetCurrentThread());
     }
 }
 
@@ -301,12 +321,25 @@ pub fn optimize_unlimited_thread() -> ThreadLatencyGuard {
         let thread = GetCurrentThread();
         disable_thread_eco_qos(thread);
         let _ = SetThreadPriority(thread, THREAD_PRIORITY_ABOVE_NORMAL);
+        let _ = SetThreadPriorityBoost(thread, true);
         let ideal_cpu = find_best_p_core_index();
         let _ = SetThreadIdealProcessor(thread, ideal_cpu);
+        if ideal_cpu < usize::BITS {
+            let _ = SetThreadAffinityMask(thread, 1usize << ideal_cpu);
+        }
         ThreadLatencyGuard {
             mmcss_handle: 0,
             revert_fn: None,
         }
+    }
+}
+
+/// Yields the remaining timeslice to any ready thread on the current core (~0.5us when uncontended)
+/// instead of burning a 500us+ kernel timer tick between Unlimited bursts.
+#[inline(always)]
+pub fn yield_thread() {
+    unsafe {
+        let _ = SwitchToThread();
     }
 }
 
@@ -354,9 +387,10 @@ impl QpcHybridTimer {
         };
         let nt_delay = load_ntdll().map(|api| api.delay_exec);
         let safe_freq = freq.max(1);
-        // Sleep for waits > 650 us and reserve CPU spin solely for the final 180 us window
+        // Sleep for waits > 650 us and reserve CPU spin for the final 260 us so WaitableTimer
+        // wake jitter never overshoots 1,000 CPS deadlines while cutting spin CPU usage.
         let sleep_threshold_ticks = ((safe_freq as i128 * 650) / 1_000_000).max(1) as i64;
-        let spin_ticks = ((safe_freq as i128 * 180) / 1_000_000).max(1) as i64;
+        let spin_ticks = ((safe_freq as i128 * 260) / 1_000_000).max(1) as i64;
         Self {
             handle,
             nt_delay,
@@ -390,6 +424,16 @@ impl QpcHybridTimer {
             return;
         }
         let due = -((us as i64) * 10);
+        // Sub-2ms waits happen on active 0.5ms kernel timer paths: NtDelayExecution is 1 syscall
+        // vs 2 syscalls + object lock for SetWaitableTimer + WaitForSingleObject.
+        if us < 2_000 {
+            if let Some(delay_fn) = self.nt_delay {
+                unsafe {
+                    let _ = delay_fn(0, &due);
+                }
+                return;
+            }
+        }
         if let Some(handle) = self.handle {
             unsafe {
                 if SetWaitableTimer(handle, &due, 0, None, None, false).is_ok() {
