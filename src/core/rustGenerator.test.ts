@@ -298,7 +298,7 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
   assert.ok(mainRs.includes('vsync: false'));
   assert.ok(mainRs.includes('config.esc_failsafe'));
   assert.ok(mainRs.includes('config.button.vk_code()'));
-  assert.ok(mainRs.includes('540.0_f32, 740.0_f32'));
+  assert.ok(mainRs.includes('548.0_f32, 772.0_f32'));
 
   const uiRs = files.find((f) => f.path === 'src/ui.rs')!.content;
   assert.ok(uiRs.includes('mouse_contour_template'));
@@ -362,6 +362,12 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
   assert.ok(uiRs.includes('uipi_blocked'));
   assert.ok(uiRs.includes('START'));
   assert.ok(uiRs.includes('draw_frosted_backdrop'));
+  assert.ok(uiRs.includes('paint_soft_radial_ellipse'));
+  assert.ok(uiRs.includes('build_rounded_glass_mesh'));
+  assert.ok(uiRs.includes('Shape::Noop'));
+  assert.ok(uiRs.includes('Color32::from_rgba_premultiplied'));
+  assert.ok(uiRs.includes('egui::LayerId::background()'));
+  assert.ok(uiRs.includes('egui::Layout::left_to_right(egui::Align::Center)'));
   assert.ok(uiRs.includes('draw_studio_card'));
   assert.ok(uiRs.includes('"Frosted"'));
   assert.ok(uiRs.includes('"Normal"'));

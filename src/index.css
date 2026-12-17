@@ -37,9 +37,9 @@
   position: relative;
   background-color: #06080e;
   background-image:
-    radial-gradient(ellipse 72% 52% at 14% 8%, rgba(34, 211, 238, 0.13), transparent 62%),
-    radial-gradient(ellipse 62% 48% at 86% 16%, rgba(59, 130, 246, 0.11), transparent 60%),
-    radial-gradient(ellipse 68% 55% at 50% 96%, rgba(14, 116, 144, 0.12), transparent 65%);
+    radial-gradient(ellipse 72% 52% at 14% 8%, rgba(34, 211, 238, 0.16), transparent 62%),
+    radial-gradient(ellipse 62% 48% at 86% 16%, rgba(59, 130, 246, 0.13), transparent 60%),
+    radial-gradient(ellipse 68% 55% at 50% 96%, rgba(14, 116, 144, 0.15), transparent 65%);
 }
 
 /* Studio card architecture + smooth hover micro-animations */
@@ -55,22 +55,24 @@
 .hc-card-glass {
   background: linear-gradient(
     155deg,
-    rgba(27, 31, 44, 0.72) 0%,
-    rgba(13, 15, 22, 0.62) 100%
+    rgba(32, 38, 56, 0.66) 0%,
+    rgba(13, 16, 25, 0.54) 100%
   );
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, 0.095);
+  backdrop-filter: blur(14px) saturate(135%);
+  -webkit-backdrop-filter: blur(14px) saturate(135%);
+  border: 1px solid rgba(255, 255, 255, 0.11);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.12),
-    0 16px 36px -20px rgba(0, 0, 0, 0.75);
+    inset 0 1px 0 rgba(255, 255, 255, 0.15),
+    inset 1px 0 0 rgba(255, 255, 255, 0.06),
+    0 16px 36px -20px rgba(0, 0, 0, 0.72);
 }
 
 .hc-card-glass:hover {
-  border-color: rgba(34, 211, 238, 0.28);
+  border-color: rgba(34, 211, 238, 0.30);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.16),
-    0 18px 40px -18px rgba(8, 145, 178, 0.22);
+    inset 0 1px 0 rgba(255, 255, 255, 0.20),
+    inset 1px 0 0 rgba(255, 255, 255, 0.08),
+    0 18px 40px -18px rgba(8, 145, 178, 0.24);
 }
 
 .hc-card-normal {

@@ -40,7 +40,7 @@ export function getThemeTokens(theme: StudioTheme): ThemeTokens {
       isGlass: true,
       pageShell: 'hc-canvas-glass text-slate-100',
       headerShell:
-        'md:sticky md:top-0 z-30 border-b border-white/[0.08] bg-[#07090f]/82 backdrop-blur-md',
+        'md:sticky md:top-0 z-30 border-b border-white/[0.09] bg-[#07090f]/72 backdrop-blur-md',
       mobileNavDivider: 'border-t border-white/[0.07]',
       headerBorder: 'border-white/[0.08]',
       cardSurface: 'hc-card hc-card-glass',
@@ -61,7 +61,7 @@ export function getThemeTokens(theme: StudioTheme): ThemeTokens {
       modalOverlay: 'bg-black/72 backdrop-blur-sm',
       modalPanel:
         'hc-modal-glass border border-white/[0.12] text-slate-100 shadow-[0_28px_70px_-16px_rgba(0,0,0,0.85)]',
-      footerShell: 'border-t border-white/[0.07] bg-black/60',
+      footerShell: 'border-t border-white/[0.08] bg-[#06080d]/65 backdrop-blur-md',
     };
   }
 

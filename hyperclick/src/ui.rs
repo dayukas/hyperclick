@@ -33,27 +33,27 @@ const BG_FROST_CANVAS: Color32 = Color32::from_rgb(6, 8, 14);
 const BG_SURFACE: Color32 = Color32::from_rgb(16, 16, 21);
 #[inline]
 fn bg_surface_frost() -> Color32 {
-    Color32::from_rgba_unmultiplied(20, 25, 38, 176)
+    Color32::from_rgba_unmultiplied(18, 22, 33, 178)
 }
 const BG_WELL: Color32 = Color32::from_rgb(11, 11, 15);
 #[inline]
 fn bg_well_frost() -> Color32 {
-    Color32::from_rgba_unmultiplied(8, 11, 18, 172)
+    Color32::from_rgba_unmultiplied(6, 9, 16, 134)
 }
 const BG_CONTROL: Color32 = Color32::from_rgb(24, 24, 31);
 #[inline]
 fn bg_control_frost() -> Color32 {
-    Color32::from_rgba_unmultiplied(28, 33, 46, 196)
+    Color32::from_rgba_unmultiplied(255, 255, 255, 14)
 }
 const BG_CONTROL_HOVER: Color32 = Color32::from_rgb(35, 36, 46);
 #[inline]
 fn bg_control_hover_frost() -> Color32 {
-    Color32::from_rgba_unmultiplied(40, 48, 66, 224)
+    Color32::from_rgba_unmultiplied(255, 255, 255, 26)
 }
 const BORDER_HAIRLINE: Color32 = Color32::from_rgb(36, 36, 46);
 #[inline]
 fn border_frost() -> Color32 {
-    Color32::from_rgba_unmultiplied(255, 255, 255, 24)
+    Color32::from_rgba_unmultiplied(255, 255, 255, 26)
 }
 const BORDER_CONTROL: Color32 = Color32::from_rgb(60, 62, 76);
 #[inline]
@@ -77,7 +77,7 @@ fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
             .round()
             .clamp(0.0_f32, 255.0_f32) as u8
     };
-    Color32::from_rgba_unmultiplied(
+    Color32::from_rgba_premultiplied(
         mix(a.r(), b.r()),
         mix(a.g(), b.g()),
         mix(a.b(), b.b()),
@@ -156,24 +156,96 @@ fn apply_theme_visuals(ctx: &egui::Context, theme: UiTheme) {
     ctx.set_visuals(visuals);
 }
 
-fn draw_frosted_backdrop(ui: &egui::Ui, rect: Rect) {
-    let p = ui.painter_at(rect);
+fn paint_soft_radial_ellipse(
+    p: &egui::Painter,
+    center: Pos2,
+    rx: f32,
+    ry: f32,
+    rgb: (u8, u8, u8),
+    peak_alpha: u8,
+) {
+    const SEGMENTS: usize = 36;
+    const RINGS: usize = 10;
+    let mut mesh = egui::Mesh::default();
+    let c_col = Color32::from_rgba_unmultiplied(rgb.0, rgb.1, rgb.2, peak_alpha);
+    mesh.colored_vertex(center, c_col);
+
+    for ring in 1..=RINGS {
+        let t = (ring as f32) / (RINGS as f32);
+        let smooth = 1.0_f32 - t;
+        let falloff = smooth * smooth * (0.45_f32 + 0.55_f32 * smooth);
+        let alpha = ((peak_alpha as f32) * falloff).round().clamp(0.0_f32, 255.0_f32) as u8;
+        let r_col = if alpha == 0 || ring == RINGS {
+            Color32::TRANSPARENT
+        } else {
+            Color32::from_rgba_unmultiplied(rgb.0, rgb.1, rgb.2, alpha)
+        };
+        let cur_rx = rx * t;
+        let cur_ry = ry * t;
+        for seg in 0..SEGMENTS {
+            let ang = (seg as f32) * std::f32::consts::TAU / (SEGMENTS as f32);
+            let pos = Pos2::new(center.x + cur_rx * ang.cos(), center.y + cur_ry * ang.sin());
+            mesh.colored_vertex(pos, r_col);
+        }
+    }
+
+    let seg_u32 = SEGMENTS as u32;
+    for seg in 0..seg_u32 {
+        let next = if seg + 1 < seg_u32 { seg + 1 } else { 0 };
+        mesh.add_triangle(0, 1 + seg, 1 + next);
+    }
+
+    for ring in 1..RINGS {
+        let inner_base = 1 + ((ring - 1) as u32) * seg_u32;
+        let outer_base = 1 + (ring as u32) * seg_u32;
+        for seg in 0..seg_u32 {
+            let next = if seg + 1 < seg_u32 { seg + 1 } else { 0 };
+            let i0 = inner_base + seg;
+            let i1 = inner_base + next;
+            let o0 = outer_base + seg;
+            let o1 = outer_base + next;
+            mesh.add_triangle(i0, o0, o1);
+            mesh.add_triangle(i0, o1, i1);
+        }
+    }
+
+    p.add(Shape::mesh(mesh));
+}
+
+fn draw_frosted_backdrop(p: &egui::Painter, rect: Rect) {
     p.rect_filled(rect, Rounding::ZERO, BG_FROST_CANVAS);
 
-    p.circle_filled(
-        Pos2::new(rect.left() + rect.width() * 0.16_f32, rect.top() + rect.height() * 0.12_f32),
-        rect.width() * 0.46_f32,
-        Color32::from_rgba_unmultiplied(34, 211, 238, 16),
+    paint_soft_radial_ellipse(
+        p,
+        Pos2::new(rect.left() + rect.width() * 0.14_f32, rect.top() + rect.height() * 0.08_f32),
+        rect.width() * 0.72_f32,
+        rect.height() * 0.46_f32,
+        (34, 211, 238),
+        44,
     );
-    p.circle_filled(
-        Pos2::new(rect.left() + rect.width() * 0.88_f32, rect.top() + rect.height() * 0.24_f32),
-        rect.width() * 0.42_f32,
-        Color32::from_rgba_unmultiplied(59, 130, 246, 14),
+    paint_soft_radial_ellipse(
+        p,
+        Pos2::new(rect.left() + rect.width() * 0.86_f32, rect.top() + rect.height() * 0.16_f32),
+        rect.width() * 0.62_f32,
+        rect.height() * 0.42_f32,
+        (59, 130, 246),
+        36,
     );
-    p.circle_filled(
-        Pos2::new(rect.left() + rect.width() * 0.50_f32, rect.bottom() - rect.height() * 0.08_f32),
-        rect.width() * 0.48_f32,
-        Color32::from_rgba_unmultiplied(14, 116, 144, 14),
+    paint_soft_radial_ellipse(
+        p,
+        Pos2::new(rect.left() + rect.width() * 0.48_f32, rect.top() + rect.height() * 0.46_f32),
+        rect.width() * 0.56_f32,
+        rect.height() * 0.36_f32,
+        (56, 189, 248),
+        14,
+    );
+    paint_soft_radial_ellipse(
+        p,
+        Pos2::new(rect.left() + rect.width() * 0.50_f32, rect.bottom() - rect.height() * 0.04_f32),
+        rect.width() * 0.68_f32,
+        rect.height() * 0.48_f32,
+        (14, 116, 144),
+        38,
     );
 }
 
@@ -203,7 +275,7 @@ fn draw_card_header(
             header_right(ui);
         });
     });
-    ui.add_space(3.0_f32);
+    ui.add_space(2.0_f32);
     let div_rect = ui.allocate_space(Vec2::new(ui.available_width(), 1.0_f32)).1;
     ui.painter().rect_filled(
         div_rect,
@@ -214,7 +286,63 @@ fn draw_card_header(
             BORDER_HAIRLINE
         },
     );
-    ui.add_space(4.0_f32);
+    ui.add_space(3.0_f32);
+}
+
+fn build_rounded_glass_mesh(rect: Rect, radius: f32, tl: Color32, br: Color32) -> egui::Mesh {
+    let r = radius
+        .min(rect.width() * 0.5_f32)
+        .min(rect.height() * 0.5_f32)
+        .max(0.0_f32);
+    let span = (rect.width() * 0.42_f32 + rect.height() * 0.90_f32).max(1.0_f32);
+    let grad_at = |pos: Pos2| -> Color32 {
+        let t = ((pos.x - rect.left()) * 0.42_f32 + (pos.y - rect.top()) * 0.90_f32) / span;
+        lerp_color(tl, br, t)
+    };
+
+    const ARC_STEPS: usize = 6;
+    let corners = [
+        (
+            Pos2::new(rect.right() - r, rect.top() + r),
+            -std::f32::consts::FRAC_PI_2,
+            0.0_f32,
+        ),
+        (
+            Pos2::new(rect.right() - r, rect.bottom() - r),
+            0.0_f32,
+            std::f32::consts::FRAC_PI_2,
+        ),
+        (
+            Pos2::new(rect.left() + r, rect.bottom() - r),
+            std::f32::consts::FRAC_PI_2,
+            std::f32::consts::PI,
+        ),
+        (
+            Pos2::new(rect.left() + r, rect.top() + r),
+            std::f32::consts::PI,
+            std::f32::consts::PI + std::f32::consts::FRAC_PI_2,
+        ),
+    ];
+
+    let mut mesh = egui::Mesh::default();
+    let center = rect.center();
+    mesh.colored_vertex(center, grad_at(center));
+
+    for &(cc, a0, a1) in &corners {
+        for i in 0..=ARC_STEPS {
+            let f = (i as f32) / (ARC_STEPS as f32);
+            let ang = a0 + (a1 - a0) * f;
+            let pos = Pos2::new(cc.x + r * ang.cos(), cc.y + r * ang.sin());
+            mesh.colored_vertex(pos, grad_at(pos));
+        }
+    }
+
+    let ring_len = (4 * (ARC_STEPS + 1)) as u32;
+    for i in 0..ring_len {
+        let next = if i + 1 < ring_len { i + 1 } else { 0 };
+        mesh.add_triangle(0, 1 + i, 1 + next);
+    }
+    mesh
 }
 
 fn draw_studio_card(
@@ -231,41 +359,37 @@ fn draw_studio_card(
     });
     let hover_t = if hovered { 1.0_f32 } else { 0.0_f32 };
 
-    if frosted {
-        if let Some(r) = prev_rect {
-            let shadow_alpha = (56.0_f32 + 24.0_f32 * hover_t) as u8;
-            ui.painter().rect_filled(
-                r.translate(Vec2::new(0.0_f32, 3.0_f32)).expand(1.5_f32),
-                Rounding::same(13.0_f32),
-                Color32::from_rgba_unmultiplied(0, 0, 0, shadow_alpha),
-            );
-        }
-    }
-
     let fill = if frosted {
-        lerp_color(
-            bg_surface_frost(),
-            Color32::from_rgba_unmultiplied(27, 33, 48, 202),
-            hover_t,
-        )
+        Color32::TRANSPARENT
+    } else if hover_t > 0.5_f32 {
+        Color32::from_rgb(19, 20, 26)
     } else {
-        lerp_color(BG_SURFACE, Color32::from_rgb(19, 20, 26), hover_t * 0.6_f32)
+        BG_SURFACE
     };
     let border_col = if frosted {
-        lerp_color(
-            border_frost(),
-            Color32::from_rgba_unmultiplied(34, 211, 238, 92),
-            hover_t,
-        )
+        if hover_t > 0.5_f32 {
+            Color32::from_rgba_unmultiplied(34, 211, 238, 78)
+        } else {
+            border_frost()
+        }
+    } else if hover_t > 0.5_f32 {
+        Color32::from_rgb(63, 63, 74)
     } else {
-        lerp_color(BORDER_HAIRLINE, Color32::from_rgb(63, 63, 74), hover_t)
+        BORDER_HAIRLINE
     };
 
+    let bg_idx = if frosted {
+        Some(ui.painter().add(Shape::Noop))
+    } else {
+        None
+    };
+
+    let radius = if frosted { 12.0_f32 } else { 10.0_f32 };
     let card_frame = egui::Frame::none()
         .fill(fill)
         .stroke(Stroke::new(1.0_f32, border_col))
-        .rounding(Rounding::same(if frosted { 12.0_f32 } else { 10.0_f32 }))
-        .inner_margin(10.5_f32);
+        .rounding(Rounding::same(radius))
+        .inner_margin(8.5_f32);
 
     let resp = card_frame
         .show(ui, |ui| {
@@ -276,17 +400,46 @@ fn draw_studio_card(
 
     ui.ctx().data_mut(|d| d.insert_temp(persist_id, resp.rect));
 
-    if frosted {
-        let rim_alpha = (34.0_f32 + 28.0_f32 * hover_t) as u8;
+    if let Some(idx) = bg_idx {
+        let (tl, br) = if hover_t > 0.5_f32 {
+            (
+                Color32::from_rgba_unmultiplied(40, 50, 72, 184),
+                Color32::from_rgba_unmultiplied(15, 20, 32, 160),
+            )
+        } else {
+            (
+                Color32::from_rgba_unmultiplied(34, 42, 60, 166),
+                Color32::from_rgba_unmultiplied(12, 15, 24, 146),
+            )
+        };
+        ui.painter().set(
+            idx,
+            Shape::mesh(build_rounded_glass_mesh(resp.rect, radius, tl, br)),
+        );
+
+        let rim_alpha = if hover_t > 0.5_f32 { 54 } else { 38 };
         let top_y = resp.rect.top() + 1.0_f32;
         ui.painter().line_segment(
             [
-                Pos2::new(resp.rect.left() + 11.0_f32, top_y),
-                Pos2::new(resp.rect.right() - 11.0_f32, top_y),
+                Pos2::new(resp.rect.left() + 12.0_f32, top_y),
+                Pos2::new(resp.rect.right() - 12.0_f32, top_y),
             ],
             Stroke::new(
                 1.0_f32,
                 Color32::from_rgba_unmultiplied(255, 255, 255, rim_alpha),
+            ),
+        );
+        let left_x = resp.rect.left() + 1.0_f32;
+        let glint_end_y =
+            (resp.rect.top() + (resp.rect.height() * 0.45_f32).min(56.0_f32)).max(resp.rect.top() + 14.0_f32);
+        ui.painter().line_segment(
+            [
+                Pos2::new(left_x, resp.rect.top() + 12.0_f32),
+                Pos2::new(left_x, glint_end_y),
+            ],
+            Stroke::new(
+                1.0_f32,
+                Color32::from_rgba_unmultiplied(255, 255, 255, 18),
             ),
         );
     }
@@ -448,6 +601,14 @@ fn seg_button(ui: &mut egui::Ui, label: &str, active: bool, min_w: f32) -> egui:
 
 fn seg_track(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui)) {
     let frosted = is_frosted_ui(ui);
+    let rtl = ui.layout().main_dir() == egui::Direction::RightToLeft;
+    let track_id = ui.next_auto_id().with("seg_w");
+    let cached_w = if rtl {
+        ui.ctx().data(|d| d.get_temp::<f32>(track_id))
+    } else {
+        None
+    };
+
     egui::Frame::none()
         .fill(if frosted { bg_well_frost() } else { BG_WELL })
         .stroke(Stroke::new(
@@ -457,10 +618,27 @@ fn seg_track(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui)) {
         .rounding(Rounding::same(8.0_f32))
         .inner_margin(2.5_f32)
         .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing = Vec2::new(2.0_f32, 0.0_f32);
-                add_contents(ui);
-            });
+            let desired = if rtl {
+                Vec2::new(cached_w.unwrap_or(116.0_f32), 22.0_f32)
+            } else {
+                Vec2::ZERO
+            };
+            let inner = ui.allocate_ui_with_layout(
+                desired,
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(2.0_f32, 0.0_f32);
+                    add_contents(ui);
+                    ui.min_rect().width()
+                },
+            );
+            if rtl {
+                let measured_w = inner.inner.max(1.0_f32);
+                if cached_w.map_or(true, |w| (w - measured_w).abs() > 0.5_f32) {
+                    ui.ctx().data_mut(|d| d.insert_temp(track_id, measured_w));
+                    ui.ctx().request_repaint();
+                }
+            }
         });
 }
 
@@ -832,9 +1010,9 @@ impl HyperClickApp {
                 TextStyle::Monospace,
                 FontId::new(12.0_f32, FontFamily::Monospace),
             );
-            style.spacing.item_spacing = Vec2::new(8.0_f32, 6.0_f32);
+            style.spacing.item_spacing = Vec2::new(8.0_f32, 4.0_f32);
             style.spacing.button_padding = Vec2::new(10.0_f32, 4.0_f32);
-            style.spacing.interact_size.y = 23.0_f32;
+            style.spacing.interact_size.y = 22.0_f32;
             style.spacing.slider_width = 215.0_f32;
         });
 
@@ -1290,7 +1468,7 @@ impl HyperClickApp {
     fn draw_interactive_mouse(ui: &mut egui::Ui, selected: &mut ClickButton) -> bool {
         let frosted = is_frosted_ui(ui);
         let mut changed = false;
-        let desired_size = Vec2::new(132.0_f32, 166.0_f32);
+        let desired_size = Vec2::new(122.0_f32, 144.0_f32);
         let (rect, response) = ui.allocate_exact_size(desired_size, Sense::click());
         let p = ui.painter_at(rect.expand(4.0_f32));
         let hover_pos = response.hover_pos();
@@ -1686,17 +1864,36 @@ impl eframe::App for HyperClickApp {
             .and_then(|t| t.clone());
 
         let frosted = self.config.ui_theme == UiTheme::Frosted;
-        let canvas_bg = if frosted { BG_FROST_CANVAS } else { BG_OBSIDIAN };
+        let screen_rect = ctx.screen_rect();
+        {
+            let bg_painter = ctx.layer_painter(egui::LayerId::background());
+            if frosted {
+                draw_frosted_backdrop(&bg_painter, screen_rect);
+            } else {
+                bg_painter.rect_filled(screen_rect, Rounding::ZERO, BG_OBSIDIAN);
+            }
+        }
+        let header_bg = if frosted {
+            Color32::from_rgba_unmultiplied(7, 9, 15, 132)
+        } else {
+            BG_OBSIDIAN
+        };
+        let footer_bg = if frosted {
+            Color32::from_rgba_unmultiplied(6, 8, 12, 126)
+        } else {
+            BG_OBSIDIAN
+        };
 
-        egui::TopBottomPanel::top("hc_header")
+        let header_resp = egui::TopBottomPanel::top("hc_header")
+            .show_separator_line(false)
             .frame(
                 egui::Frame::none()
-                    .fill(canvas_bg)
+                    .fill(header_bg)
                     .inner_margin(egui::Margin {
                         left: 14.0_f32,
                         right: 14.0_f32,
-                        top: 10.0_f32,
-                        bottom: 10.0_f32,
+                        top: 8.0_f32,
+                        bottom: 8.0_f32,
                     }),
             )
             .show(ctx, |ui| {
@@ -1831,43 +2028,30 @@ impl eframe::App for HyperClickApp {
                     );
                 }
 
-                let header_rect = ui.max_rect();
-                ui.painter().line_segment(
-                    [
-                        Pos2::new(header_rect.left() - 14.0_f32, header_rect.bottom() + 9.0_f32),
-                        Pos2::new(header_rect.right() + 14.0_f32, header_rect.bottom() + 9.0_f32),
-                    ],
-                    Stroke::new(
-                        1.0_f32,
-                        if frosted { border_frost() } else { BORDER_HAIRLINE },
-                    ),
-                );
             });
+        {
+            let r = header_resp.response.rect;
+            let line_col = if frosted { border_frost() } else { BORDER_HAIRLINE };
+            ctx.layer_painter(header_resp.response.layer_id).hline(
+                screen_rect.x_range(),
+                r.bottom() - 0.5_f32,
+                Stroke::new(1.0_f32, line_col),
+            );
+        }
 
-        egui::TopBottomPanel::bottom("hc_footer")
+        let footer_resp = egui::TopBottomPanel::bottom("hc_footer")
+            .show_separator_line(false)
             .frame(
                 egui::Frame::none()
-                    .fill(canvas_bg)
+                    .fill(footer_bg)
                     .inner_margin(egui::Margin {
                         left: 14.0_f32,
                         right: 14.0_f32,
-                        top: 8.0_f32,
-                        bottom: 10.0_f32,
+                        top: 7.0_f32,
+                        bottom: 8.0_f32,
                     }),
             )
             .show(ctx, |ui| {
-                let footer_rect = ui.max_rect();
-                ui.painter().line_segment(
-                    [
-                        Pos2::new(footer_rect.left() - 14.0_f32, footer_rect.top() - 7.0_f32),
-                        Pos2::new(footer_rect.right() + 14.0_f32, footer_rect.top() - 7.0_f32),
-                    ],
-                    Stroke::new(
-                        1.0_f32,
-                        if frosted { border_frost() } else { BORDER_HAIRLINE },
-                    ),
-                );
-
                 ui.horizontal(|ui| {
                     let update_btn_text = match &pending_release {
                         Some(tag) => format!("Update v{tag}"),
@@ -1932,19 +2116,28 @@ impl eframe::App for HyperClickApp {
                     });
                 });
             });
+        {
+            let r = footer_resp.response.rect;
+            let line_col = if frosted { border_frost() } else { BORDER_HAIRLINE };
+            ctx.layer_painter(footer_resp.response.layer_id).hline(
+                screen_rect.x_range(),
+                r.top() + 0.5_f32,
+                Stroke::new(1.0_f32, line_col),
+            );
+        }
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::none().fill(canvas_bg).inner_margin(egui::Margin {
-                left: 14.0_f32,
-                right: 14.0_f32,
-                top: 10.0_f32,
-                bottom: 8.0_f32,
-            }))
+            .frame(
+                egui::Frame::none()
+                    .fill(Color32::TRANSPARENT)
+                    .inner_margin(egui::Margin {
+                        left: 14.0_f32,
+                        right: 14.0_f32,
+                        top: 8.0_f32,
+                        bottom: 6.0_f32,
+                    }),
+            )
             .show(ctx, |ui| {
-                if frosted {
-                    draw_frosted_backdrop(ui, ui.max_rect());
-                }
-
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
@@ -2097,7 +2290,7 @@ impl eframe::App for HyperClickApp {
                                 });
                         });
 
-                        ui.add_space(8.0_f32);
+                        ui.add_space(6.0_f32);
 
                         // Click Speed Card
                         let speed_badge = if is_unlimited {
@@ -2461,7 +2654,7 @@ impl eframe::App for HyperClickApp {
                                 }
                         });
 
-                        ui.add_space(8.0_f32);
+                        ui.add_space(6.0_f32);
 
                         // Button & Position Card
                         draw_studio_card(ui, "card_button_pos", frosted, |ui| {
@@ -2744,7 +2937,7 @@ impl eframe::App for HyperClickApp {
                                 });
                         });
 
-                        ui.add_space(8.0_f32);
+                        ui.add_space(6.0_f32);
 
                         // Limits & App Preferences Card
                         draw_studio_card(ui, "card_limits", frosted, |ui| {
