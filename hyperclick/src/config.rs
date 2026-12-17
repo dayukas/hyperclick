@@ -919,7 +919,7 @@ pub fn uninstall_windows_integration() {
         }
     }
     if !dirty.is_empty() {
-        notify_shell_icon_change(&dirty);
+        notify_shell_icon_change(&dirty, true);
     }
 }
 
@@ -932,6 +932,16 @@ fn contains_utf16_le(haystack: &[u8], needle: &str) -> bool {
         && haystack
             .windows(u16_bytes.len())
             .any(|w| w == u16_bytes.as_slice())
+}
+
+fn contains_ascii_ci(haystack: &[u8], needle: &str) -> bool {
+    let nb = needle.as_bytes();
+    if nb.is_empty() {
+        return true;
+    }
+    haystack
+        .windows(nb.len())
+        .any(|w| w.eq_ignore_ascii_case(nb))
 }
 
 fn shortcut_needs_update(
@@ -955,12 +965,14 @@ fn shortcut_needs_update(
     };
     let exe_str = exe_clean.to_string_lossy();
     let ico_str = icon_target.to_string_lossy();
-    !contains_utf16_le(&bytes, &exe_str)
-        || !contains_utf16_le(&bytes, &ico_str)
-        || !contains_utf16_le(&bytes, "HyperClick Auto-Clicker")
+    let has_exe = contains_utf16_le(&bytes, &exe_str) || contains_ascii_ci(&bytes, &exe_str);
+    let has_ico = contains_utf16_le(&bytes, &ico_str) || contains_ascii_ci(&bytes, &ico_str);
+    let has_desc = contains_utf16_le(&bytes, "HyperClick Auto-Clicker")
+        || contains_ascii_ci(&bytes, "HyperClick Auto-Clicker");
+    !has_exe || !has_ico || !has_desc
 }
 
-fn notify_shell_icon_change(paths: &[PathBuf]) {
+fn notify_shell_icon_change(paths: &[PathBuf], assoc_changed: bool) {
     const SHCNE_UPDATEITEM: i32 = 0x0000_2000;
     const SHCNE_ASSOCCHANGED: i32 = 0x0800_0000;
     const SHCNF_IDLIST: u32 = 0x0000;
@@ -987,12 +999,14 @@ fn notify_shell_icon_change(paths: &[PathBuf]) {
                 std::ptr::null(),
             );
         }
-        notify(
-            SHCNE_ASSOCCHANGED,
-            SHCNF_IDLIST,
-            std::ptr::null(),
-            std::ptr::null(),
-        );
+        if assoc_changed {
+            notify(
+                SHCNE_ASSOCCHANGED,
+                SHCNF_IDLIST,
+                std::ptr::null(),
+                std::ptr::null(),
+            );
+        }
     }
 }
 
@@ -1105,8 +1119,10 @@ pub fn sync_windows_shortcuts(create_desktop: bool, force_refresh: bool) -> Resu
 
     if !dirty_paths.is_empty() || force_refresh {
         dirty_paths.push(exe_path);
-        notify_shell_icon_change(&dirty_paths);
-        refresh_explorer_icon_cache();
+        notify_shell_icon_change(&dirty_paths, force_refresh);
+        if force_refresh {
+            refresh_explorer_icon_cache();
+        }
     }
     Ok(())
 }

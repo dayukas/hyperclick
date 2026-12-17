@@ -2,7 +2,7 @@ use crate::config::{
     compute_cycle_wait_us, AtomicEngineConfig, ClickButton, ClickMode, ClickType, ClickWaypoint,
     PositionMode,
 };
-use crate::hooks::{is_clicker_active, set_clicker_active};
+use crate::hooks::{is_clicker_active, set_clicker_active, set_unlimited_mode_active};
 use crate::injector::{
     current_cursor_pos, play_toggle_cue, post_background_click_cached, BackgroundClickCache,
     ButtonGuard, PreparedBatch,
@@ -17,7 +17,7 @@ use crate::window_filter::{
 };
 use std::cell::UnsafeCell;
 use std::ops::{Deref, DerefMut};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread::Thread;
 use std::time::{Duration, Instant};
@@ -31,6 +31,10 @@ pub struct CacheAlignedU64(pub AtomicU64);
 #[derive(Default)]
 pub struct CacheAlignedBool(pub AtomicBool);
 
+#[repr(align(128))]
+#[derive(Default)]
+pub struct CacheAlignedU8(pub AtomicU8);
+
 #[derive(Default)]
 pub struct EngineTelemetry {
     pub total_clicks: CacheAlignedU64,
@@ -38,6 +42,8 @@ pub struct EngineTelemetry {
     pub time_remaining_secs: CacheAlignedU64,
     pub delay_remaining_ms: CacheAlignedU64,
     pub uipi_blocked: CacheAlignedBool,
+    /// 0 = active/idle, 1 = cursor over own window, 2 = waiting for app filter, 3 = target window busy
+    pub pause_reason: CacheAlignedU8,
 }
 
 impl EngineTelemetry {
@@ -113,6 +119,31 @@ impl<T> Drop for SpinLockGuard<'_, T> {
 static UNLIMITED_WORKER: OnceLock<Thread> = OnceLock::new();
 static ENGINE_WORKER: OnceLock<Thread> = OnceLock::new();
 static START_DELAY_ACTIVE: AtomicBool = AtomicBool::new(false);
+static AUDIO_CUE_TX: OnceLock<std::sync::mpsc::SyncSender<()>> = OnceLock::new();
+
+#[inline]
+fn trigger_toggle_cue() {
+    let tx = AUDIO_CUE_TX.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<()>(1);
+        let _ = std::thread::Builder::new()
+            .name("hyperclick-audio-cue".to_string())
+            .spawn(move || {
+                while rx.recv().is_ok() {
+                    play_toggle_cue();
+                }
+            });
+        tx
+    });
+    let _ = tx.try_send(());
+}
+
+struct UnlimitedModeGuard;
+impl Drop for UnlimitedModeGuard {
+    #[inline]
+    fn drop(&mut self) {
+        set_unlimited_mode_active(false);
+    }
+}
 
 #[inline]
 pub fn wake_unlimited_worker() {
@@ -347,11 +378,17 @@ fn spawn_unlimited_worker(
                     || START_DELAY_ACTIVE.load(Ordering::Acquire)
                     || !is_unlimited_worker_eligible(&cfg)
                 {
+                    set_unlimited_mode_active(false);
                     precision.set_active(false);
+                    if !is_clicker_active() {
+                        telemetry.pause_reason.0.store(0, Ordering::Relaxed);
+                    }
                     std::thread::park();
                     continue;
                 }
 
+                set_unlimited_mode_active(true);
+                let _unlimited_mode_guard = UnlimitedModeGuard;
                 precision.set_active(true);
                 let guard = dispatch_guard.lock();
                 guard.ensure_released();
@@ -491,6 +528,7 @@ fn spawn_unlimited_worker(
                                 pending_clicks = 0;
                             }
                             telemetry.live_cps.0.store(0, Ordering::Relaxed);
+                            telemetry.pause_reason.0.store(3, Ordering::Relaxed);
                             timer.sleep_micros(12_000);
                             let after_hang = qpc_now();
                             cps_window_start = after_hang;
@@ -516,6 +554,7 @@ fn spawn_unlimited_worker(
                             pending_clicks = 0;
                         }
                         telemetry.live_cps.0.store(0, Ordering::Relaxed);
+                        telemetry.pause_reason.0.store(2, Ordering::Relaxed);
                         timer.sleep_micros(2_000);
                         let after_wait = qpc_now();
                         cps_window_start = after_wait;
@@ -533,6 +572,7 @@ fn spawn_unlimited_worker(
                             pending_clicks = 0;
                         }
                         telemetry.live_cps.0.store(0, Ordering::Relaxed);
+                        telemetry.pause_reason.0.store(1, Ordering::Relaxed);
                         timer.sleep_micros(20_000);
                         let after_own = qpc_now();
                         cps_window_start = after_own;
@@ -540,6 +580,8 @@ fn spawn_unlimited_worker(
                         last_safety_qpc = after_own - safety_interval_ticks;
                         continue;
                     }
+
+                    telemetry.pause_reason.0.store(0, Ordering::Relaxed);
 
                     let batch = target_batch.min(adaptive_cap).max(1);
                     let count = if click_limit_on {
@@ -657,10 +699,15 @@ fn spawn_unlimited_worker(
                         if (burst_cycles & 1) == 0 && adaptive_cap < target_batch {
                             adaptive_cap = (adaptive_cap + 32).min(target_batch);
                         }
-                        if now_qpc - last_yield_qpc >= yield_slice_ticks
+                        // Gentle anti-flood micro-pacing keeps Max Speed at 100k+ CPS while preventing
+                        // Windows RIT (csrss.exe) saturation, cursor stutter, and hotkey starvation.
+                        if dispatched >= 16 && send_us < 200 {
+                            timer.sleep_micros(120);
+                            last_yield_qpc = qpc_now();
+                        } else if now_qpc - last_yield_qpc >= yield_slice_ticks
                             || (burst_cycles & 63) == 0
                         {
-                            yield_thread();
+                            timer.sleep_micros(60);
                             last_yield_qpc = qpc_now();
                         }
                     }
@@ -674,12 +721,14 @@ fn spawn_unlimited_worker(
                 }
                 guard.ensure_released();
                 drop(guard);
+                drop(_unlimited_mode_guard);
                 precision.set_active(false);
                 waypoint_idx = 0;
                 yield_thread();
                 if !is_clicker_active() {
                     telemetry.live_cps.0.store(0, Ordering::Relaxed);
                     telemetry.time_remaining_secs.0.store(0, Ordering::Relaxed);
+                    telemetry.pause_reason.0.store(0, Ordering::Relaxed);
                 }
             }
         })
@@ -742,7 +791,7 @@ pub fn spawn_engine_thread(
                 if active_now != was_active {
                     was_active = active_now;
                     if cfg.sound_feedback.load(Ordering::Relaxed) {
-                        play_toggle_cue();
+                        trigger_toggle_cue();
                     }
                     if !active_now {
                         START_DELAY_ACTIVE.store(false, Ordering::Release);
@@ -751,6 +800,7 @@ pub fn spawn_engine_thread(
                         telemetry.live_cps.0.store(0, Ordering::Relaxed);
                         telemetry.time_remaining_secs.0.store(0, Ordering::Relaxed);
                         telemetry.delay_remaining_ms.0.store(0, Ordering::Relaxed);
+                        telemetry.pause_reason.0.store(0, Ordering::Relaxed);
                         wander_offset = (0, 0);
                         waypoint_idx = 0;
                         clicks_since_pause = 0;
@@ -809,6 +859,7 @@ pub fn spawn_engine_thread(
                     telemetry.live_cps.0.store(0, Ordering::Relaxed);
                     telemetry.time_remaining_secs.0.store(0, Ordering::Relaxed);
                     telemetry.delay_remaining_ms.0.store(0, Ordering::Relaxed);
+                    telemetry.pause_reason.0.store(0, Ordering::Relaxed);
                     std::thread::park();
                     next_tick = qpc_now();
                     cps_window_start = next_tick;
@@ -900,6 +951,7 @@ pub fn spawn_engine_thread(
                 {
                     dispatch_guard.lock().ensure_released();
                     telemetry.live_cps.0.store(0, Ordering::Relaxed);
+                    telemetry.pause_reason.0.store(2, Ordering::Relaxed);
                     timer.sleep_micros(4_000);
                     next_tick = qpc_now();
                     cps_window_start = next_tick;
@@ -914,6 +966,7 @@ pub fn spawn_engine_thread(
                     // Avoid choking a stalled target window or interrupting window drag/resize loops
                     if !is_foreground_responsive() {
                         telemetry.live_cps.0.store(0, Ordering::Relaxed);
+                        telemetry.pause_reason.0.store(3, Ordering::Relaxed);
                         timer.sleep_micros(15_000);
                         next_tick = qpc_now();
                         cps_window_start = next_tick;
@@ -989,6 +1042,7 @@ pub fn spawn_engine_thread(
                     if cursor_over_own {
                         dispatch_guard.lock().ensure_released();
                         telemetry.live_cps.0.store(0, Ordering::Relaxed);
+                        telemetry.pause_reason.0.store(1, Ordering::Relaxed);
                         timer.sleep_micros(20_000);
                         next_tick = qpc_now();
                         cps_window_start = next_tick;
@@ -997,6 +1051,8 @@ pub fn spawn_engine_thread(
                         continue;
                     }
                 }
+
+                telemetry.pause_reason.0.store(0, Ordering::Relaxed);
 
                 if mode != ClickMode::BackgroundHwnd
                     && is_fixed

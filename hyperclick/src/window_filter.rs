@@ -2,15 +2,15 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::OnceLock;
 use windows::core::PWSTR;
-use windows::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM, POINT, RECT};
+use windows::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
     PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetWindowRect,
-    GetWindowTextW, GetWindowThreadProcessId, IsWindow, IsWindowVisible, WindowFromPoint,
-    GUITHREADINFO, GUI_INMOVESIZE,
+    GetWindowTextW, GetWindowThreadProcessId, IsWindow, IsWindowVisible, SendMessageTimeoutW,
+    WindowFromPoint, GUITHREADINFO, GUI_INMOVESIZE, SMTO_ABORTIFHUNG, SMTO_BLOCK, WM_NULL,
 };
 
 type IsHungAppWindowFn = unsafe extern "system" fn(HWND) -> BOOL;
@@ -82,8 +82,8 @@ fn load_is_hung_app_window() -> Option<IsHungAppWindowFn> {
     })
 }
 
-/// Non-blocking check via DWM's `IsHungAppWindow` + `GUI_INMOVESIZE` so HyperClick pauses
-/// cleanly while a target window is frozen OR while the user is dragging/resizing a window.
+/// Non-blocking check via DWM's `IsHungAppWindow`, `GUI_INMOVESIZE`, and a 4ms `WM_NULL` probe
+/// so HyperClick pauses cleanly while a target window is dragged, hung, or queue-saturated.
 #[inline]
 pub fn is_foreground_responsive() -> bool {
     unsafe {
@@ -99,10 +99,28 @@ pub fn is_foreground_responsive() -> bool {
             return true;
         }
         if let Some(is_hung) = load_is_hung_app_window() {
-            !is_hung(hwnd).as_bool()
-        } else {
-            true
+            if is_hung(hwnd).as_bool() {
+                return false;
+            }
         }
+        let mut pid: u32 = 0;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid != 0 && pid != own_pid() {
+            let mut result: usize = 0;
+            let res = SendMessageTimeoutW(
+                hwnd,
+                WM_NULL,
+                WPARAM(0),
+                LPARAM(0),
+                SMTO_ABORTIFHUNG | SMTO_BLOCK,
+                4,
+                Some(&mut result),
+            );
+            if res.0 == 0 {
+                return false;
+            }
+        }
+        true
     }
 }
 

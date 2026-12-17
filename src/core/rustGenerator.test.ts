@@ -88,7 +88,7 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
   assert.ok(timerRs.includes('NtSetTimerResolution'));
   assert.ok(timerRs.includes('NtDelayExecution'));
   assert.ok(timerRs.includes('THREAD_PRIORITY_HIGHEST'));
-  assert.ok(timerRs.includes('THREAD_PRIORITY_ABOVE_NORMAL'));
+  assert.ok(timerRs.includes('THREAD_PRIORITY_NORMAL'));
   assert.ok(timerRs.includes('disable_thread_eco_qos(GetCurrentThread())'));
   assert.ok(timerRs.includes('GetLogicalProcessorInformationEx'));
   assert.ok(timerRs.includes('AvSetMmThreadCharacteristicsW'));
@@ -103,7 +103,7 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
   assert.ok(timerRs.includes('SetThreadInformation'));
   assert.ok(timerRs.includes('SetThreadIdealProcessor'));
   assert.ok(timerRs.includes('SetThreadAffinityMask'));
-  assert.ok(timerRs.includes('ideal_cpu < usize::BITS'));
+  assert.ok(timerRs.includes('ideal_cpu > 0 && ideal_cpu < usize::BITS'));
   assert.ok(timerRs.includes('sleep_micros'));
   assert.ok(timerRs.includes('us < 2_000'));
   assert.ok(timerRs.includes('QueryPerformanceCounter'));
@@ -212,6 +212,9 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
   assert.ok(engineRs.includes('ClickType::Hold'));
   assert.ok(engineRs.includes('ClickType::Triple => 3'));
   assert.ok(engineRs.includes('time_limit_enabled.load(Ordering::Relaxed)'));
+  assert.ok(engineRs.includes('pause_reason'));
+  assert.ok(engineRs.includes('set_unlimited_mode_active'));
+  assert.ok(engineRs.includes('trigger_toggle_cue'));
   assert.ok(engineRs.includes('play_toggle_cue'));
   assert.ok(engineRs.includes('uipi_blocked'));
   assert.ok(engineRs.includes('PreparedBatch'));
@@ -238,12 +241,15 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
   assert.ok(hooksRs.includes('HINSTANCE::default()'));
   assert.ok(hooksRs.includes('GetAsyncKeyState'));
   assert.ok(hooksRs.includes('hyperclick-async-poll'));
-  assert.ok(hooksRs.includes('-10_000'));
-  assert.ok(hooksRs.includes('-150_000'));
-  assert.ok(hooksRs.includes('-500_000'));
+  assert.ok(hooksRs.includes('-20_000'));
+  assert.ok(hooksRs.includes('-80_000'));
+  assert.ok(hooksRs.includes('-200_000'));
   assert.ok(hooksRs.includes('need_keyboard_hook'));
   assert.ok(hooksRs.includes('need_mouse_hook'));
   assert.ok(hooksRs.includes('same_mouse_trigger'));
+  assert.ok(hooksRs.includes('set_unlimited_mode_active'));
+  assert.ok(hooksRs.includes('cancel_hotkey_capture'));
+  assert.ok(hooksRs.includes('schedule_ui_repaint'));
   assert.ok(hooksRs.includes('ASYNC_WAKE_EVENT'));
   assert.ok(hooksRs.includes('WaitForMultipleObjects'));
   assert.ok(hooksRs.includes('s.key_is_down.0.store(true, Ordering::Release)'));
@@ -339,6 +345,9 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
   assert.ok(uiRs.includes('"Time limit"'));
   assert.ok(uiRs.includes('"Delay:"'));
   assert.ok(uiRs.includes('"Smooth glide"'));
+  assert.ok(uiRs.includes('cancel_hotkey_capture'));
+  assert.ok(uiRs.includes('surrender_focus'));
+  assert.ok(uiRs.includes('Over app (paused)'));
   assert.ok(uiRs.includes('uipi_blocked'));
   assert.ok(uiRs.includes('START'));
   assert.ok(uiRs.includes('draw_frosted_backdrop'));
@@ -379,6 +388,8 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
   const filterRs = files.find((f) => f.path === 'src/window_filter.rs')!.content;
   assert.ok(filterRs.includes('QueryFullProcessImageNameW'));
   assert.ok(filterRs.includes('IsHungAppWindow'));
+  assert.ok(filterRs.includes('SendMessageTimeoutW'));
+  assert.ok(filterRs.includes('SMTO_ABORTIFHUNG'));
   assert.ok(filterRs.includes('GUI_INMOVESIZE'));
   assert.ok(filterRs.includes('is_foreground_responsive'));
   assert.ok(filterRs.includes('is_cursor_over_own_window'));

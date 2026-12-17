@@ -6,9 +6,9 @@ use crate::config::{
 };
 use crate::engine::{wake_workers, EngineTelemetry};
 use crate::hooks::{
-    begin_coord_pick, begin_hotkey_capture, is_capturing_hotkey, is_clicker_active,
-    is_picking_coord, poll_captured_hotkey, poll_picked_coord, register_ui_context,
-    set_clicker_active, shutdown_hooks, update_hook_binding,
+    begin_coord_pick, begin_hotkey_capture, cancel_hotkey_capture, is_capturing_hotkey,
+    is_clicker_active, is_picking_coord, poll_captured_hotkey, poll_picked_coord,
+    register_ui_context, set_clicker_active, shutdown_hooks, update_hook_binding,
 };
 use crate::tray::{
     ensure_main_hwnd_captured, hide_main_window, sync_own_window_bounds, TrayController,
@@ -160,38 +160,39 @@ fn draw_frosted_backdrop(ui: &egui::Ui, rect: Rect) {
     let p = ui.painter_at(rect);
     p.rect_filled(rect, Rounding::ZERO, BG_FROST_CANVAS);
 
-    let paint_orb = |center: Pos2, radius: f32, rgb: (u8, u8, u8), peak_alpha: u8| {
-        for step in (1..=7).rev() {
-            let frac = (step as f32) / 7.0_f32;
-            let falloff = (1.0_f32 - frac * 0.78_f32).max(0.08_f32);
-            let a = (((peak_alpha as f32) * falloff) / 1.85_f32)
-                .round()
-                .clamp(1.0_f32, 34.0_f32) as u8;
-            p.circle_filled(
-                center,
-                radius * frac,
-                Color32::from_rgba_unmultiplied(rgb.0, rgb.1, rgb.2, a),
-            );
-        }
+    let paint_orb = |center: Pos2, radius: f32, rgb: (u8, u8, u8), outer_alpha: u8, inner_alpha: u8| {
+        p.circle_filled(
+            center,
+            radius,
+            Color32::from_rgba_unmultiplied(rgb.0, rgb.1, rgb.2, outer_alpha),
+        );
+        p.circle_filled(
+            center,
+            radius * 0.55_f32,
+            Color32::from_rgba_unmultiplied(rgb.0, rgb.1, rgb.2, inner_alpha),
+        );
     };
 
     paint_orb(
         Pos2::new(rect.left() + rect.width() * 0.16_f32, rect.top() + rect.height() * 0.12_f32),
-        rect.width() * 0.50_f32,
+        rect.width() * 0.48_f32,
         (34, 211, 238),
-        28,
+        10,
+        16,
     );
     paint_orb(
         Pos2::new(rect.left() + rect.width() * 0.88_f32, rect.top() + rect.height() * 0.24_f32),
-        rect.width() * 0.46_f32,
+        rect.width() * 0.44_f32,
         (59, 130, 246),
-        24,
+        8,
+        14,
     );
     paint_orb(
         Pos2::new(rect.left() + rect.width() * 0.50_f32, rect.bottom() - rect.height() * 0.08_f32),
-        rect.width() * 0.54_f32,
+        rect.width() * 0.52_f32,
         (14, 116, 144),
-        24,
+        8,
+        14,
     );
 }
 
@@ -1779,6 +1780,7 @@ impl eframe::App for HyperClickApp {
         }
 
         let mut changed = false;
+        let was_capturing_hotkey = self.capturing_hotkey;
 
         if self.capturing_hotkey {
             if let Some((vk, is_mouse, label)) = poll_captured_hotkey() {
@@ -1812,13 +1814,14 @@ impl eframe::App for HyperClickApp {
         let time_remaining = self.telemetry.time_remaining_secs.0.load(Ordering::Relaxed);
         let delay_remaining_ms = self.telemetry.delay_remaining_ms.0.load(Ordering::Relaxed);
         let uipi_blocked = self.telemetry.uipi_blocked.0.load(Ordering::Relaxed);
+        let pause_reason = self.telemetry.pause_reason.0.load(Ordering::Relaxed);
         let is_unlimited = self.config.unlimited_anti_freeze
             || self.config.mode == ClickMode::MaxAntiFreeze;
         let is_interval = self.config.interval_mode && !is_unlimited;
         let (click_us, wait_us) = self.config.click_wait_us();
         let pending_release = self
             .available_release_tag
-            .lock()
+            .try_lock()
             .ok()
             .and_then(|t| t.clone());
 
@@ -1869,6 +1872,12 @@ impl eframe::App for HyperClickApp {
                                     format!("Delay {:.1}s...", (delay_remaining_ms as f32) / 1000.0),
                                     AMBER_ACCENT,
                                 )
+                            } else if active && pause_reason == 1 {
+                                ("Over app (paused)".to_string(), AMBER_ACCENT)
+                            } else if active && pause_reason == 2 {
+                                ("Waiting for app".to_string(), AMBER_ACCENT)
+                            } else if active && pause_reason == 3 {
+                                ("Target busy".to_string(), AMBER_ACCENT)
                             } else if active {
                                 ("Running".to_string(), EMERALD_ACCENT)
                             } else {
@@ -1935,21 +1944,20 @@ impl eframe::App for HyperClickApp {
                         };
                         let btn_fill = if active { CRIMSON_ACCENT } else { CYAN_ACCENT };
                         let btn_text = if active { Color32::WHITE } else { BG_OBSIDIAN };
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    egui::RichText::new(btn_label)
-                                        .size(12.5_f32)
-                                        .strong()
-                                        .color(btn_text),
-                                )
-                                .fill(btn_fill)
-                                .stroke(Stroke::NONE)
-                                .rounding(Rounding::same(8.0_f32))
-                                .min_size(Vec2::new(124.0_f32, 34.0_f32)),
+                        let start_resp = ui.add(
+                            egui::Button::new(
+                                egui::RichText::new(btn_label)
+                                    .size(12.5_f32)
+                                    .strong()
+                                    .color(btn_text),
                             )
-                            .clicked()
-                        {
+                            .fill(btn_fill)
+                            .stroke(Stroke::NONE)
+                            .rounding(Rounding::same(8.0_f32))
+                            .min_size(Vec2::new(124.0_f32, 34.0_f32)),
+                        );
+                        start_resp.surrender_focus();
+                        if start_resp.clicked() {
                             set_clicker_active(!active);
                         }
                     });
@@ -2120,7 +2128,7 @@ impl eframe::App for HyperClickApp {
                             changed |= header_changed;
                             ui.horizontal(|ui| {
                                     let hotkey_lbl = if self.capturing_hotkey {
-                                        "Press key or mouse button...".to_string()
+                                        "Press key or mouse (Esc cancels)...".to_string()
                                     } else {
                                         format!("Key: {}", self.config.hotkey_label)
                                     };
@@ -2156,35 +2164,42 @@ impl eframe::App for HyperClickApp {
                                     .rounding(Rounding::same(7.0_f32))
                                     .min_size(Vec2::new(172.0_f32, 27.0_f32));
 
-                                    if ui.add(hotkey_btn).clicked() {
-                                        self.picking_coord = false;
-                                        self.capturing_hotkey = true;
-                                        begin_hotkey_capture();
+                                    let hotkey_resp = ui.add(hotkey_btn);
+                                    hotkey_resp.surrender_focus();
+                                    if hotkey_resp.clicked() {
+                                        if was_capturing_hotkey {
+                                            self.capturing_hotkey = false;
+                                            cancel_hotkey_capture();
+                                        } else {
+                                            self.picking_coord = false;
+                                            self.capturing_hotkey = true;
+                                            begin_hotkey_capture();
+                                        }
                                     }
 
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
                                         |ui| {
                                             seg_track(ui, |ui| {
-                                                if seg_button(
+                                                let hold_resp = seg_button(
                                                     ui,
                                                     "Hold",
                                                     self.config.trigger_mode == TriggerMode::Hold,
                                                     56.0_f32,
-                                                )
-                                                .clicked()
-                                                {
+                                                );
+                                                hold_resp.surrender_focus();
+                                                if hold_resp.clicked() {
                                                     self.config.trigger_mode = TriggerMode::Hold;
                                                     changed = true;
                                                 }
-                                                if seg_button(
+                                                let toggle_resp = seg_button(
                                                     ui,
                                                     "Toggle",
                                                     self.config.trigger_mode == TriggerMode::Toggle,
                                                     62.0_f32,
-                                                )
-                                                .clicked()
-                                                {
+                                                );
+                                                toggle_resp.surrender_focus();
+                                                if toggle_resp.clicked() {
                                                     self.config.trigger_mode = TriggerMode::Toggle;
                                                     changed = true;
                                                 }
@@ -2998,7 +3013,7 @@ impl eframe::App for HyperClickApp {
                                         });
                                     }
                                 });
-                                if let Ok(mut guard) = self.shortcut_feedback.lock() {
+                                if let Ok(mut guard) = self.shortcut_feedback.try_lock() {
                                     if let Some((ref msg, at)) = *guard {
                                         if at.elapsed() < Duration::from_secs(5) {
                                             let col = if msg.starts_with("Shortcut error:") {
@@ -3140,7 +3155,7 @@ impl eframe::App for HyperClickApp {
                     });
                     let pending_tag = self
                         .available_release_tag
-                        .lock()
+                        .try_lock()
                         .ok()
                         .and_then(|t| t.clone());
                     ui.horizontal(|ui| {
@@ -3258,7 +3273,7 @@ impl eframe::App for HyperClickApp {
                                 .hint_text(r"C:\path\to\hyperclick.exe"),
                         );
                     });
-                    if let Ok(msg) = self.update_status.lock() {
+                    if let Ok(msg) = self.update_status.try_lock() {
                         if !msg.is_empty() {
                             ui.add_space(4.0_f32);
                             ui.colored_label(CYAN_ACCENT, msg.as_str());

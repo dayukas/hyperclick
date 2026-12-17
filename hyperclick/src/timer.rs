@@ -14,7 +14,7 @@ use windows::Win32::System::Threading::{
     CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, INFINITE, NORMAL_PRIORITY_CLASS,
     PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
     PROCESS_POWER_THROTTLING_STATE, THREAD_POWER_THROTTLING_EXECUTION_SPEED,
-    THREAD_POWER_THROTTLING_STATE, THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_HIGHEST,
+    THREAD_POWER_THROTTLING_STATE, THREAD_PRIORITY_HIGHEST, THREAD_PRIORITY_NORMAL,
     THREAD_PRIORITY_TIME_CRITICAL, TIMER_ALL_ACCESS,
 };
 use windows::Win32::UI::HiDpi::{
@@ -137,10 +137,11 @@ unsafe fn apply_process_qos(high_perf: bool) {
         Version: 1,
         ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED
             | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
+        // Never enable EcoQoS on the process: OpenGL/UI threads would get downclocked to E-cores and lag.
         StateMask: if high_perf {
             0
         } else {
-            PROCESS_POWER_THROTTLING_EXECUTION_SPEED
+            PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION
         },
     };
     let _ = SetProcessInformation(
@@ -217,9 +218,7 @@ impl Drop for ThreadLatencyGuard {
 pub fn init_process_precision() {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        // Start in ultra-lite EcoQoS idle mode; ActivePrecisionGuard boosts on click start
         apply_process_qos(false);
-        // Keep the UI thread off E-core power throttling so window restore & rendering never stutter
         disable_thread_eco_qos(GetCurrentThread());
     }
 }
@@ -314,17 +313,17 @@ pub fn optimize_engine_thread() -> ThreadLatencyGuard {
     }
 }
 
-/// High-throughput Unlimited burst worker runs at ABOVE_NORMAL without MMCSS critical starvation
-/// so physical mouse input, DWM, and Esc/Stop hotkeys remain instantaneous under full burst load.
+/// High-throughput Unlimited burst worker runs at NORMAL priority on a non-CPU-0 P-core
+/// so physical mouse input, DWM, UI rendering, and Esc/Stop hotkeys stay zero-lag under full bursts.
 pub fn optimize_unlimited_thread() -> ThreadLatencyGuard {
     unsafe {
         let thread = GetCurrentThread();
         disable_thread_eco_qos(thread);
-        let _ = SetThreadPriority(thread, THREAD_PRIORITY_ABOVE_NORMAL);
+        let _ = SetThreadPriority(thread, THREAD_PRIORITY_NORMAL);
         let _ = SetThreadPriorityBoost(thread, true);
         let ideal_cpu = find_best_p_core_index();
         let _ = SetThreadIdealProcessor(thread, ideal_cpu);
-        if ideal_cpu < usize::BITS {
+        if ideal_cpu > 0 && ideal_cpu < usize::BITS {
             let _ = SetThreadAffinityMask(thread, 1usize << ideal_cpu);
         }
         ThreadLatencyGuard {
