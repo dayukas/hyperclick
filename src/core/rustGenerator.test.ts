@@ -69,9 +69,11 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
   assert.ok(cargo.includes('tray-icon = "0.19"'));
   assert.ok(cargo.includes('default-features = false'));
   assert.ok(cargo.includes('"glow"'));
+  assert.ok(cargo.includes('Win32_System_Com'));
   assert.ok(cargo.includes('Win32_System_LibraryLoader'));
   assert.ok(cargo.includes('Win32_System_SystemInformation'));
   assert.ok(cargo.includes('Win32_UI_HiDpi'));
+  assert.ok(cargo.includes('Win32_UI_Shell'));
   assert.ok(cargo.includes('Win32_Media'));
   assert.ok(cargo.includes('Win32_Security'));
   assert.ok(cargo.includes('Win32_System_Registry'));
@@ -163,6 +165,11 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
   assert.ok(configRs.includes('HyperClick.lnk'));
   assert.ok(configRs.includes('SHGetFolderPathW'));
   assert.ok(configRs.includes('SHChangeNotify'));
+  assert.ok(configRs.includes('IShellLinkW'));
+  assert.ok(configRs.includes('IPersistFile'));
+  assert.ok(configRs.includes('create_windows_lnk_native'));
+  assert.ok(!configRs.includes('powershell.exe'));
+  assert.ok(!configRs.includes('ie4uinit.exe'));
   assert.ok(configRs.includes('pub fn cleanup_old_update_binary'));
   assert.ok(configRs.includes('ClickType::Double'));
   assert.ok(configRs.includes('Triple = 3'));
@@ -277,6 +284,7 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
   assert.ok(trayRs.includes('ViewportCommand::Close'));
   assert.ok(trayRs.includes('std::process::exit(0)'));
   assert.ok(trayRs.includes('sync_status'));
+  assert.ok(trayRs.includes('Duration::from_secs(5)'));
   assert.ok(trayRs.includes('set_icon'));
 
   const mainRs = files.find((f) => f.path === 'src/main.rs')!.content;
@@ -287,11 +295,14 @@ test('generateRustCrate emits P-Core MMCSS affinity, 64-INPUT batch, static CRT 
   assert.ok(mainRs.includes('spawn_shortcut_sync(config.auto_desktop_shortcut, false)'));
   assert.ok(mainRs.includes('build_app_icon_rgba(64'));
   assert.ok(mainRs.includes('.with_icon('));
+  assert.ok(mainRs.includes('vsync: false'));
   assert.ok(mainRs.includes('config.esc_failsafe'));
   assert.ok(mainRs.includes('config.button.vk_code()'));
   assert.ok(mainRs.includes('540.0_f32, 740.0_f32'));
 
   const uiRs = files.find((f) => f.path === 'src/ui.rs')!.content;
+  assert.ok(uiRs.includes('mouse_contour_template'));
+  assert.ok(uiRs.includes('style.animation_time = 0.08_f32'));
   assert.ok(uiRs.includes('Color32::from_rgb(9, 9, 11)'));
   assert.ok(uiRs.includes('configure_native_fonts'));
   assert.ok(uiRs.includes('draw_brand_logo'));

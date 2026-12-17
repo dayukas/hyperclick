@@ -22,7 +22,7 @@ use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -160,39 +160,20 @@ fn draw_frosted_backdrop(ui: &egui::Ui, rect: Rect) {
     let p = ui.painter_at(rect);
     p.rect_filled(rect, Rounding::ZERO, BG_FROST_CANVAS);
 
-    let paint_orb = |center: Pos2, radius: f32, rgb: (u8, u8, u8), outer_alpha: u8, inner_alpha: u8| {
-        p.circle_filled(
-            center,
-            radius,
-            Color32::from_rgba_unmultiplied(rgb.0, rgb.1, rgb.2, outer_alpha),
-        );
-        p.circle_filled(
-            center,
-            radius * 0.55_f32,
-            Color32::from_rgba_unmultiplied(rgb.0, rgb.1, rgb.2, inner_alpha),
-        );
-    };
-
-    paint_orb(
+    p.circle_filled(
         Pos2::new(rect.left() + rect.width() * 0.16_f32, rect.top() + rect.height() * 0.12_f32),
-        rect.width() * 0.48_f32,
-        (34, 211, 238),
-        10,
-        16,
+        rect.width() * 0.46_f32,
+        Color32::from_rgba_unmultiplied(34, 211, 238, 16),
     );
-    paint_orb(
+    p.circle_filled(
         Pos2::new(rect.left() + rect.width() * 0.88_f32, rect.top() + rect.height() * 0.24_f32),
-        rect.width() * 0.44_f32,
-        (59, 130, 246),
-        8,
-        14,
+        rect.width() * 0.42_f32,
+        Color32::from_rgba_unmultiplied(59, 130, 246, 14),
     );
-    paint_orb(
+    p.circle_filled(
         Pos2::new(rect.left() + rect.width() * 0.50_f32, rect.bottom() - rect.height() * 0.08_f32),
-        rect.width() * 0.52_f32,
-        (14, 116, 144),
-        8,
-        14,
+        rect.width() * 0.48_f32,
+        Color32::from_rgba_unmultiplied(14, 116, 144, 14),
     );
 }
 
@@ -248,7 +229,7 @@ fn draw_studio_card(
         ui.ctx()
             .input(|i| i.pointer.hover_pos().is_some_and(|pos| r.contains(pos)))
     });
-    let hover_t = ui.ctx().animate_bool(persist_id, hovered);
+    let hover_t = if hovered { 1.0_f32 } else { 0.0_f32 };
 
     if frosted {
         if let Some(r) = prev_rect {
@@ -649,27 +630,103 @@ fn sleek_batch_slider(ui: &mut egui::Ui, batch: &mut usize, width: f32) -> bool 
     false
 }
 
-fn sample_cubic_into(
-    out: &mut Vec<Pos2>,
-    p0: Pos2,
-    p1: Pos2,
-    p2: Pos2,
-    p3: Pos2,
+fn sample_unit_cubic_into(
+    out: &mut Vec<(f32, f32)>,
+    p0: (f32, f32),
+    p1: (f32, f32),
+    p2: (f32, f32),
+    p3: (f32, f32),
     steps: usize,
 ) {
     for i in 1..=steps {
         let t = (i as f32) / (steps as f32);
         let u = 1.0_f32 - t;
-        let x = u * u * u * p0.x
-            + 3.0_f32 * u * u * t * p1.x
-            + 3.0_f32 * u * t * t * p2.x
-            + t * t * t * p3.x;
-        let y = u * u * u * p0.y
-            + 3.0_f32 * u * u * t * p1.y
-            + 3.0_f32 * u * t * t * p2.y
-            + t * t * t * p3.y;
-        out.push(Pos2::new(x, y));
+        let x = u * u * u * p0.0
+            + 3.0_f32 * u * u * t * p1.0
+            + 3.0_f32 * u * t * t * p2.0
+            + t * t * t * p3.0;
+        let y = u * u * u * p0.1
+            + 3.0_f32 * u * u * t * p1.1
+            + 3.0_f32 * u * t * t * p2.1
+            + t * t * t * p3.1;
+        out.push((x, y));
     }
+}
+
+struct MouseContourTemplate {
+    shadow: Vec<(f32, f32)>,
+    shell: Vec<(f32, f32)>,
+    brow: Vec<(f32, f32)>,
+    seam: Vec<(f32, f32)>,
+    tail_led: Vec<(f32, f32)>,
+    left_poly: Vec<(f32, f32)>,
+    right_poly: Vec<(f32, f32)>,
+}
+
+fn mouse_contour_template() -> &'static MouseContourTemplate {
+    static TEMPLATE: OnceLock<MouseContourTemplate> = OnceLock::new();
+    TEMPLATE.get_or_init(|| {
+        let mut shadow = Vec::with_capacity(24);
+        for i in 0..24 {
+            let ang = (i as f32) * std::f32::consts::TAU / 24.0_f32;
+            shadow.push((
+                0.52_f32 + 0.29_f32 * ang.cos(),
+                0.915_f32 + 0.045_f32 * ang.sin(),
+            ));
+        }
+
+        let mut shell = Vec::with_capacity(56);
+        shell.push((0.52_f32, 0.055_f32));
+        sample_unit_cubic_into(&mut shell, (0.52_f32, 0.055_f32), (0.71_f32, 0.055_f32), (0.84_f32, 0.115_f32), (0.85_f32, 0.28_f32), 10);
+        sample_unit_cubic_into(&mut shell, (0.85_f32, 0.28_f32), (0.86_f32, 0.39_f32), (0.81_f32, 0.48_f32), (0.815_f32, 0.56_f32), 8);
+        sample_unit_cubic_into(&mut shell, (0.815_f32, 0.56_f32), (0.82_f32, 0.67_f32), (0.86_f32, 0.76_f32), (0.81_f32, 0.855_f32), 8);
+        sample_unit_cubic_into(&mut shell, (0.81_f32, 0.855_f32), (0.76_f32, 0.925_f32), (0.65_f32, 0.955_f32), (0.52_f32, 0.955_f32), 8);
+        sample_unit_cubic_into(&mut shell, (0.52_f32, 0.955_f32), (0.39_f32, 0.955_f32), (0.28_f32, 0.925_f32), (0.23_f32, 0.855_f32), 8);
+        sample_unit_cubic_into(&mut shell, (0.23_f32, 0.855_f32), (0.18_f32, 0.76_f32), (0.22_f32, 0.67_f32), (0.225_f32, 0.56_f32), 8);
+        sample_unit_cubic_into(&mut shell, (0.225_f32, 0.56_f32), (0.23_f32, 0.48_f32), (0.18_f32, 0.39_f32), (0.19_f32, 0.28_f32), 8);
+        sample_unit_cubic_into(&mut shell, (0.19_f32, 0.28_f32), (0.20_f32, 0.115_f32), (0.33_f32, 0.055_f32), (0.52_f32, 0.055_f32), 10);
+
+        let mut brow = vec![(0.28_f32, 0.105_f32)];
+        sample_unit_cubic_into(&mut brow, (0.28_f32, 0.105_f32), (0.40_f32, 0.072_f32), (0.64_f32, 0.072_f32), (0.76_f32, 0.105_f32), 10);
+
+        let mut seam = vec![(0.22_f32, 0.435_f32)];
+        sample_unit_cubic_into(&mut seam, (0.22_f32, 0.435_f32), (0.34_f32, 0.465_f32), (0.42_f32, 0.445_f32), (0.445_f32, 0.42_f32), 6);
+        seam.push((0.445_f32, 0.385_f32));
+        sample_unit_cubic_into(&mut seam, (0.445_f32, 0.385_f32), (0.49_f32, 0.405_f32), (0.55_f32, 0.405_f32), (0.595_f32, 0.385_f32), 4);
+        seam.push((0.595_f32, 0.42_f32));
+        sample_unit_cubic_into(&mut seam, (0.595_f32, 0.42_f32), (0.62_f32, 0.445_f32), (0.70_f32, 0.465_f32), (0.82_f32, 0.435_f32), 6);
+
+        let mut tail_led = vec![(0.40_f32, 0.885_f32)];
+        sample_unit_cubic_into(&mut tail_led, (0.40_f32, 0.885_f32), (0.47_f32, 0.905_f32), (0.57_f32, 0.905_f32), (0.64_f32, 0.885_f32), 8);
+
+        let mut left_poly = vec![(0.225_f32, 0.28_f32)];
+        sample_unit_cubic_into(&mut left_poly, (0.225_f32, 0.28_f32), (0.23_f32, 0.135_f32), (0.34_f32, 0.082_f32), (0.472_f32, 0.082_f32), 9);
+        left_poly.push((0.472_f32, 0.118_f32));
+        sample_unit_cubic_into(&mut left_poly, (0.472_f32, 0.118_f32), (0.442_f32, 0.128_f32), (0.435_f32, 0.155_f32), (0.435_f32, 0.195_f32), 4);
+        left_poly.push((0.435_f32, 0.32_f32));
+        sample_unit_cubic_into(&mut left_poly, (0.435_f32, 0.32_f32), (0.435_f32, 0.365_f32), (0.442_f32, 0.385_f32), (0.468_f32, 0.398_f32), 4);
+        sample_unit_cubic_into(&mut left_poly, (0.468_f32, 0.398_f32), (0.365_f32, 0.428_f32), (0.275_f32, 0.422_f32), (0.22_f32, 0.402_f32), 6);
+        sample_unit_cubic_into(&mut left_poly, (0.22_f32, 0.402_f32), (0.218_f32, 0.36_f32), (0.22_f32, 0.32_f32), (0.225_f32, 0.28_f32), 4);
+
+        let mut right_poly = vec![(0.568_f32, 0.082_f32)];
+        sample_unit_cubic_into(&mut right_poly, (0.568_f32, 0.082_f32), (0.70_f32, 0.082_f32), (0.81_f32, 0.135_f32), (0.815_f32, 0.28_f32), 9);
+        sample_unit_cubic_into(&mut right_poly, (0.815_f32, 0.28_f32), (0.82_f32, 0.32_f32), (0.822_f32, 0.36_f32), (0.82_f32, 0.402_f32), 4);
+        sample_unit_cubic_into(&mut right_poly, (0.82_f32, 0.402_f32), (0.765_f32, 0.422_f32), (0.675_f32, 0.428_f32), (0.572_f32, 0.398_f32), 6);
+        sample_unit_cubic_into(&mut right_poly, (0.572_f32, 0.398_f32), (0.598_f32, 0.385_f32), (0.605_f32, 0.365_f32), (0.605_f32, 0.32_f32), 4);
+        right_poly.push((0.605_f32, 0.195_f32));
+        sample_unit_cubic_into(&mut right_poly, (0.605_f32, 0.195_f32), (0.605_f32, 0.155_f32), (0.598_f32, 0.128_f32), (0.568_f32, 0.118_f32), 4);
+        right_poly.push((0.568_f32, 0.082_f32));
+
+        MouseContourTemplate {
+            shadow,
+            shell,
+            brow,
+            seam,
+            tail_led,
+            left_poly,
+            right_poly,
+        }
+    })
 }
 
 fn fill_star_poly(
@@ -758,7 +815,7 @@ impl HyperClickApp {
         apply_theme_visuals(&cc.egui_ctx, config.ui_theme);
 
         cc.egui_ctx.style_mut(|style| {
-            style.animation_time = 0.16_f32;
+            style.animation_time = 0.08_f32;
             style.text_styles.insert(
                 TextStyle::Body,
                 FontId::new(13.0_f32, FontFamily::Proportional),
@@ -1245,15 +1302,19 @@ impl HyperClickApp {
             )
         };
 
-        // Soft ground shadow beneath palm
-        let mut shadow_pts = Vec::with_capacity(24);
-        for i in 0..24 {
-            let ang = (i as f32) * std::f32::consts::TAU / 24.0_f32;
-            shadow_pts.push(pt(
-                0.52_f32 + 0.29_f32 * ang.cos(),
-                0.915_f32 + 0.045_f32 * ang.sin(),
-            ));
-        }
+        let tmpl = mouse_contour_template();
+        let map_pts = |src: &[(f32, f32)]| -> Vec<Pos2> {
+            src.iter()
+                .map(|&(u, v)| {
+                    Pos2::new(
+                        rect.left() + rect.width() * u,
+                        rect.top() + rect.height() * v,
+                    )
+                })
+                .collect()
+        };
+
+        let shadow_pts = map_pts(&tmpl.shadow);
         fill_star_poly(
             &p,
             &shadow_pts,
@@ -1262,74 +1323,7 @@ impl HyperClickApp {
             Stroke::NONE,
         );
 
-        // Sculpted hourglass gaming mouse shell
-        let mut shell_pts = Vec::with_capacity(56);
-        shell_pts.push(pt(0.52_f32, 0.055_f32));
-        sample_cubic_into(
-            &mut shell_pts,
-            pt(0.52_f32, 0.055_f32),
-            pt(0.71_f32, 0.055_f32),
-            pt(0.84_f32, 0.115_f32),
-            pt(0.85_f32, 0.28_f32),
-            10,
-        );
-        sample_cubic_into(
-            &mut shell_pts,
-            pt(0.85_f32, 0.28_f32),
-            pt(0.86_f32, 0.39_f32),
-            pt(0.81_f32, 0.48_f32),
-            pt(0.815_f32, 0.56_f32),
-            8,
-        );
-        sample_cubic_into(
-            &mut shell_pts,
-            pt(0.815_f32, 0.56_f32),
-            pt(0.82_f32, 0.67_f32),
-            pt(0.86_f32, 0.76_f32),
-            pt(0.81_f32, 0.855_f32),
-            8,
-        );
-        sample_cubic_into(
-            &mut shell_pts,
-            pt(0.81_f32, 0.855_f32),
-            pt(0.76_f32, 0.925_f32),
-            pt(0.65_f32, 0.955_f32),
-            pt(0.52_f32, 0.955_f32),
-            8,
-        );
-        sample_cubic_into(
-            &mut shell_pts,
-            pt(0.52_f32, 0.955_f32),
-            pt(0.39_f32, 0.955_f32),
-            pt(0.28_f32, 0.925_f32),
-            pt(0.23_f32, 0.855_f32),
-            8,
-        );
-        sample_cubic_into(
-            &mut shell_pts,
-            pt(0.23_f32, 0.855_f32),
-            pt(0.18_f32, 0.76_f32),
-            pt(0.22_f32, 0.67_f32),
-            pt(0.225_f32, 0.56_f32),
-            8,
-        );
-        sample_cubic_into(
-            &mut shell_pts,
-            pt(0.225_f32, 0.56_f32),
-            pt(0.23_f32, 0.48_f32),
-            pt(0.18_f32, 0.39_f32),
-            pt(0.19_f32, 0.28_f32),
-            8,
-        );
-        sample_cubic_into(
-            &mut shell_pts,
-            pt(0.19_f32, 0.28_f32),
-            pt(0.20_f32, 0.115_f32),
-            pt(0.33_f32, 0.055_f32),
-            pt(0.52_f32, 0.055_f32),
-            10,
-        );
-
+        let shell_pts = map_pts(&tmpl.shell);
         let shell_fill = if frosted {
             Color32::from_rgba_unmultiplied(16, 20, 31, 218)
         } else {
@@ -1349,18 +1343,8 @@ impl HyperClickApp {
             Stroke::new(1.4_f32, shell_stroke),
         );
 
-        // Subtle inner rim highlight across top crown
-        let mut brow_pts = vec![pt(0.28_f32, 0.105_f32)];
-        sample_cubic_into(
-            &mut brow_pts,
-            pt(0.28_f32, 0.105_f32),
-            pt(0.40_f32, 0.072_f32),
-            pt(0.64_f32, 0.072_f32),
-            pt(0.76_f32, 0.105_f32),
-            10,
-        );
         p.add(Shape::line(
-            brow_pts,
+            map_pts(&tmpl.brow),
             Stroke::new(
                 1.0_f32,
                 if frosted {
@@ -1371,48 +1355,12 @@ impl HyperClickApp {
             ),
         ));
 
-        // Palm deck Y-seam & subtle tail LED accent
-        let mut seam_pts = vec![pt(0.22_f32, 0.435_f32)];
-        sample_cubic_into(
-            &mut seam_pts,
-            pt(0.22_f32, 0.435_f32),
-            pt(0.34_f32, 0.465_f32),
-            pt(0.42_f32, 0.445_f32),
-            pt(0.445_f32, 0.42_f32),
-            6,
-        );
-        seam_pts.push(pt(0.445_f32, 0.385_f32));
-        sample_cubic_into(
-            &mut seam_pts,
-            pt(0.445_f32, 0.385_f32),
-            pt(0.49_f32, 0.405_f32),
-            pt(0.55_f32, 0.405_f32),
-            pt(0.595_f32, 0.385_f32),
-            4,
-        );
-        seam_pts.push(pt(0.595_f32, 0.42_f32));
-        sample_cubic_into(
-            &mut seam_pts,
-            pt(0.595_f32, 0.42_f32),
-            pt(0.62_f32, 0.445_f32),
-            pt(0.70_f32, 0.465_f32),
-            pt(0.82_f32, 0.435_f32),
-            6,
-        );
         p.add(Shape::line(
-            seam_pts,
+            map_pts(&tmpl.seam),
             Stroke::new(1.1_f32, Color32::from_rgb(38, 40, 50)),
         ));
 
-        let mut tail_led = vec![pt(0.40_f32, 0.885_f32)];
-        sample_cubic_into(
-            &mut tail_led,
-            pt(0.40_f32, 0.885_f32),
-            pt(0.47_f32, 0.905_f32),
-            pt(0.57_f32, 0.905_f32),
-            pt(0.64_f32, 0.885_f32),
-            8,
-        );
+        let tail_led = map_pts(&tmpl.tail_led);
         if frosted {
             p.add(Shape::line(
                 tail_led.clone(),
@@ -1447,100 +1395,10 @@ impl HyperClickApp {
             ),
         );
 
-        // Contoured Left Click Paddle
-        let mut left_poly = vec![pt(0.225_f32, 0.28_f32)];
-        sample_cubic_into(
-            &mut left_poly,
-            pt(0.225_f32, 0.28_f32),
-            pt(0.23_f32, 0.135_f32),
-            pt(0.34_f32, 0.082_f32),
-            pt(0.472_f32, 0.082_f32),
-            9,
-        );
-        left_poly.push(pt(0.472_f32, 0.118_f32));
-        sample_cubic_into(
-            &mut left_poly,
-            pt(0.472_f32, 0.118_f32),
-            pt(0.442_f32, 0.128_f32),
-            pt(0.435_f32, 0.155_f32),
-            pt(0.435_f32, 0.195_f32),
-            4,
-        );
-        left_poly.push(pt(0.435_f32, 0.32_f32));
-        sample_cubic_into(
-            &mut left_poly,
-            pt(0.435_f32, 0.32_f32),
-            pt(0.435_f32, 0.365_f32),
-            pt(0.442_f32, 0.385_f32),
-            pt(0.468_f32, 0.398_f32),
-            4,
-        );
-        sample_cubic_into(
-            &mut left_poly,
-            pt(0.468_f32, 0.398_f32),
-            pt(0.365_f32, 0.428_f32),
-            pt(0.275_f32, 0.422_f32),
-            pt(0.22_f32, 0.402_f32),
-            6,
-        );
-        sample_cubic_into(
-            &mut left_poly,
-            pt(0.22_f32, 0.402_f32),
-            pt(0.218_f32, 0.36_f32),
-            pt(0.22_f32, 0.32_f32),
-            pt(0.225_f32, 0.28_f32),
-            4,
-        );
-
-        // Contoured Right Click Paddle
-        let mut right_poly = vec![pt(0.568_f32, 0.082_f32)];
-        sample_cubic_into(
-            &mut right_poly,
-            pt(0.568_f32, 0.082_f32),
-            pt(0.70_f32, 0.082_f32),
-            pt(0.81_f32, 0.135_f32),
-            pt(0.815_f32, 0.28_f32),
-            9,
-        );
-        sample_cubic_into(
-            &mut right_poly,
-            pt(0.815_f32, 0.28_f32),
-            pt(0.82_f32, 0.32_f32),
-            pt(0.822_f32, 0.36_f32),
-            pt(0.82_f32, 0.402_f32),
-            4,
-        );
-        sample_cubic_into(
-            &mut right_poly,
-            pt(0.82_f32, 0.402_f32),
-            pt(0.765_f32, 0.422_f32),
-            pt(0.675_f32, 0.428_f32),
-            pt(0.572_f32, 0.398_f32),
-            6,
-        );
-        sample_cubic_into(
-            &mut right_poly,
-            pt(0.572_f32, 0.398_f32),
-            pt(0.598_f32, 0.385_f32),
-            pt(0.605_f32, 0.365_f32),
-            pt(0.605_f32, 0.32_f32),
-            4,
-        );
-        right_poly.push(pt(0.605_f32, 0.195_f32));
-        sample_cubic_into(
-            &mut right_poly,
-            pt(0.605_f32, 0.195_f32),
-            pt(0.605_f32, 0.155_f32),
-            pt(0.598_f32, 0.128_f32),
-            pt(0.568_f32, 0.118_f32),
-            4,
-        );
-        right_poly.push(pt(0.568_f32, 0.082_f32));
-
-        // Knurled Scroll Wheel (Middle Click)
+        let left_poly = map_pts(&tmpl.left_poly);
+        let right_poly = map_pts(&tmpl.right_poly);
         let wheel_rect = Rect::from_min_max(pt(0.474_f32, 0.152_f32), pt(0.566_f32, 0.348_f32));
 
-        // Flush Left-Flank Sculpted Thumb Buttons (X2 forward, X1 back)
         let x2_poly = vec![
             pt(0.155_f32, 0.445_f32),
             pt(0.214_f32, 0.432_f32),
@@ -1554,11 +1412,9 @@ impl HyperClickApp {
             pt(0.160_f32, 0.665_f32),
         ];
 
-        let style_for = |btn: ClickButton, hovered: bool, tag: &str| {
+        let style_for = |btn: ClickButton, hovered: bool, _tag: &str| {
             let is_sel = *selected == btn;
-            let ht = ui
-                .ctx()
-                .animate_bool(ui.make_persistent_id(("mouse_part", tag)), hovered && !is_sel);
+            let ht = if hovered && !is_sel { 1.0_f32 } else { 0.0_f32 };
             let base_fill = if frosted {
                 Color32::from_rgba_unmultiplied(28, 34, 48, 215)
             } else {
@@ -1576,20 +1432,24 @@ impl HyperClickApp {
             };
             let fill = if is_sel {
                 CYAN_ACCENT
+            } else if ht > 0.5_f32 {
+                hover_fill
             } else {
-                lerp_color(base_fill, hover_fill, ht)
+                base_fill
             };
             let stroke = if is_sel {
                 Stroke::new(1.3_f32, Color32::from_rgb(165, 243, 252))
             } else if hovered {
-                Stroke::new(1.2_f32, lerp_color(base_stroke, CYAN_ACCENT, ht))
+                Stroke::new(1.2_f32, CYAN_ACCENT)
             } else {
-                Stroke::new(1.0_f32, lerp_color(base_stroke, CYAN_ACCENT, ht))
+                Stroke::new(1.0_f32, base_stroke)
             };
             let text_col = if is_sel {
                 BG_OBSIDIAN
+            } else if ht > 0.5_f32 {
+                Color32::WHITE
             } else {
-                lerp_color(TEXT_SECONDARY, Color32::WHITE, ht)
+                TEXT_SECONDARY
             };
             (fill, stroke, text_col)
         };

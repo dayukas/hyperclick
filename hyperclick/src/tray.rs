@@ -360,7 +360,7 @@ impl TrayController {
                 "HyperClick (Ready)".to_string()
             };
             let _ = self.tray.set_tooltip(Some(&tip));
-        } else if active && self.last_tip_sync.elapsed() >= Duration::from_secs(1) {
+        } else if active && self.last_tip_sync.elapsed() >= Duration::from_secs(5) {
             self.last_tip_sync = Instant::now();
             let tip = format!("HyperClick ACTIVE ({live_cps} CPS)");
             let _ = self.tray.set_tooltip(Some(&tip));

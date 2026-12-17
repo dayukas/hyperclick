@@ -40,15 +40,15 @@ export function getThemeTokens(theme: StudioTheme): ThemeTokens {
       isGlass: true,
       pageShell: 'hc-canvas-glass text-slate-100',
       headerShell:
-        'md:sticky md:top-0 z-30 border-b border-white/[0.08] bg-[#07090f]/68 backdrop-blur-2xl',
+        'md:sticky md:top-0 z-30 border-b border-white/[0.08] bg-[#07090f]/82 backdrop-blur-md',
       mobileNavDivider: 'border-t border-white/[0.07]',
       headerBorder: 'border-white/[0.08]',
       cardSurface: 'hc-card hc-card-glass',
       sectionDivider: 'border-white/[0.08]',
       wellSurface:
-        'hc-well border border-white/[0.08] bg-black/35 backdrop-blur-md shadow-[inset_0_1px_2px_rgba(0,0,0,0.45)]',
+        'hc-well border border-white/[0.08] bg-black/45 shadow-[inset_0_1px_2px_rgba(0,0,0,0.45)]',
       inputSurface:
-        'hc-input border border-white/[0.1] bg-black/40 text-white placeholder:text-zinc-500 shadow-[inset_0_1px_2px_rgba(0,0,0,0.4)] focus:border-cyan-400/60 focus:outline-none',
+        'hc-input border border-white/[0.1] bg-black/45 text-white placeholder:text-zinc-500 shadow-[inset_0_1px_2px_rgba(0,0,0,0.4)] focus:border-cyan-400/60 focus:outline-none',
       subtleButton:
         'hc-btn border border-white/[0.1] bg-white/[0.04] text-zinc-200 hover:border-white/[0.2] hover:bg-white/[0.08] hover:text-white',
       activeSegment:
@@ -58,10 +58,10 @@ export function getThemeTokens(theme: StudioTheme): ThemeTokens {
         'hc-btn bg-cyan-400 text-zinc-950 shadow-[0_6px_22px_-6px_rgba(34,211,238,0.55)] hover:bg-cyan-300',
       dangerButton:
         'hc-btn bg-rose-600 text-white shadow-[0_6px_22px_-6px_rgba(225,29,72,0.55)] hover:bg-rose-500',
-      modalOverlay: 'bg-black/70 backdrop-blur-md',
+      modalOverlay: 'bg-black/72 backdrop-blur-sm',
       modalPanel:
         'hc-modal-glass border border-white/[0.12] text-slate-100 shadow-[0_28px_70px_-16px_rgba(0,0,0,0.85)]',
-      footerShell: 'border-t border-white/[0.07] bg-black/40 backdrop-blur-xl',
+      footerShell: 'border-t border-white/[0.07] bg-black/60',
     };
   }
 

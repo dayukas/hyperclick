@@ -52,11 +52,14 @@ export default function App() {
   };
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
-    } catch {
-      // Ignore storage quota errors in restricted sandboxes
-    }
+    const id = window.setTimeout(() => {
+      try {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+      } catch {
+        // Ignore storage quota errors in restricted sandboxes
+      }
+    }, 250);
+    return () => window.clearTimeout(id);
   }, [config]);
 
   useEffect(() => {

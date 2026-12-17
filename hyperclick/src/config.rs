@@ -1,16 +1,19 @@
 use serde::{Deserialize, Serialize};
 use std::env;
 use std::fs;
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::{OnceLock, RwLock};
-use windows::core::PCWSTR;
+use windows::core::{Interface, PCWSTR};
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER,
+    COINIT_APARTMENTTHREADED,
+};
 use windows::Win32::System::Registry::{
     RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
     KEY_SET_VALUE, REG_SZ,
 };
+use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 
 const fn default_true() -> bool {
     true
@@ -1010,32 +1013,70 @@ fn notify_shell_icon_change(paths: &[PathBuf], assoc_changed: bool) {
     }
 }
 
-fn find_powershell_exe() -> PathBuf {
-    if let Ok(sysroot) = env::var("SystemRoot") {
-        let full = PathBuf::from(sysroot).join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
-        if full.is_file() {
-            return full;
-        }
-    }
-    PathBuf::from("powershell.exe")
+struct ComInitGuard {
+    should_uninit: bool,
 }
 
-fn refresh_explorer_icon_cache() {
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    if let Ok(sysroot) = env::var("SystemRoot") {
-        let ie4 = PathBuf::from(sysroot).join(r"System32\ie4uinit.exe");
-        if ie4.is_file() {
-            let _ = Command::new(ie4)
-                .arg("-show")
-                .creation_flags(CREATE_NO_WINDOW)
-                .output();
+impl Drop for ComInitGuard {
+    fn drop(&mut self) {
+        if self.should_uninit {
+            unsafe {
+                CoUninitialize();
+            }
         }
     }
+}
+
+fn create_windows_lnk_native(
+    lnk_path: &Path,
+    exe_path: &Path,
+    exe_dir: &Path,
+    icon_target: &Path,
+) -> Result<(), String> {
+    const RPC_E_CHANGED_MODE_I32: i32 = 0x8001_0106u32 as i32;
+
+    if let Some(parent) = lnk_path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create shortcut folder: {e}"))?;
+    }
+
+    let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+    let should_uninit = hr.is_ok();
+    if hr.is_err() && hr.0 != RPC_E_CHANGED_MODE_I32 {
+        return Err(format!("CoInitializeEx failed: 0x{:08X}", hr.0 as u32));
+    }
+    let _com_guard = ComInitGuard { should_uninit };
+
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)
+            .map_err(|e| format!("CoCreateInstance(IShellLinkW) failed: {e}"))?;
+
+        let exe_w = to_wide_null(&exe_path.to_string_lossy());
+        let dir_w = to_wide_null(&exe_dir.to_string_lossy());
+        let ico_w = to_wide_null(&icon_target.to_string_lossy());
+        let desc_w = to_wide_null("HyperClick Auto-Clicker");
+        let lnk_w = to_wide_null(&lnk_path.to_string_lossy());
+
+        link.SetPath(PCWSTR(exe_w.as_ptr()))
+            .map_err(|e| format!("IShellLinkW::SetPath failed: {e}"))?;
+        link.SetWorkingDirectory(PCWSTR(dir_w.as_ptr()))
+            .map_err(|e| format!("IShellLinkW::SetWorkingDirectory failed: {e}"))?;
+        link.SetIconLocation(PCWSTR(ico_w.as_ptr()), 0)
+            .map_err(|e| format!("IShellLinkW::SetIconLocation failed: {e}"))?;
+        link.SetDescription(PCWSTR(desc_w.as_ptr()))
+            .map_err(|e| format!("IShellLinkW::SetDescription failed: {e}"))?;
+
+        let persist: IPersistFile = link
+            .cast()
+            .map_err(|e| format!("IShellLinkW -> IPersistFile failed: {e}"))?;
+        persist
+            .Save(PCWSTR(lnk_w.as_ptr()), true)
+            .map_err(|e| format!("IPersistFile::Save failed: {e}"))?;
+    }
+    Ok(())
 }
 
 pub fn sync_windows_shortcuts(create_desktop: bool, force_refresh: bool) -> Result<(), String> {
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
     let exe_raw = env::current_exe().map_err(|e| format!("Cannot locate executable: {e}"))?;
     let exe_path = clean_win32_path(&exe_raw);
     let exe_dir = exe_path
@@ -1048,12 +1089,12 @@ pub fn sync_windows_shortcuts(create_desktop: bool, force_refresh: bool) -> Resu
 
     let (desktop_lnk, start_lnk) = windows_shortcut_paths();
     let mut dirty_paths: Vec<PathBuf> = Vec::new();
-    let mut targets: Vec<(&str, PathBuf)> = Vec::new();
+    let mut targets: Vec<PathBuf> = Vec::new();
 
     if create_desktop {
         if let Some(ref d) = desktop_lnk {
             if shortcut_needs_update(d, &exe_path, &icon_target, force_refresh) {
-                targets.push(("HC_DESKTOP_LNK", d.clone()));
+                targets.push(d.clone());
             }
         }
     } else if let Some(ref d) = desktop_lnk {
@@ -1062,67 +1103,21 @@ pub fn sync_windows_shortcuts(create_desktop: bool, force_refresh: bool) -> Resu
         }
     }
 
-    // Always maintain Start Menu shortcut so HyperClick appears in Windows Start / Search like normal apps
+    // Always maintain Start Menu shortcut natively in Rust COM so HyperClick appears in Start / Search
     if let Some(ref s) = start_lnk {
         if shortcut_needs_update(s, &exe_path, &icon_target, force_refresh) {
-            targets.push(("HC_START_LNK", s.clone()));
+            targets.push(s.clone());
         }
     }
 
-    if !targets.is_empty() {
-        let script = concat!(
-            "$ErrorActionPreference = 'Stop'; ",
-            "$ws = New-Object -ComObject WScript.Shell; ",
-            "foreach ($k in @('HC_DESKTOP_LNK', 'HC_START_LNK')) { ",
-            "$p = [Environment]::GetEnvironmentVariable($k); ",
-            "if ($p) { ",
-            "$dir = Split-Path -Parent $p; ",
-            "if ($dir -and -not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }; ",
-            "$s = $ws.CreateShortcut($p); ",
-            "$s.TargetPath = $env:HC_EXE; ",
-            "$s.WorkingDirectory = $env:HC_DIR; ",
-            "$s.IconLocation = $env:HC_ICON; ",
-            "$s.Description = 'HyperClick Auto-Clicker'; ",
-            "$s.Save() ",
-            "} }"
-        );
-        let mut cmd = Command::new(find_powershell_exe());
-        cmd.args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-WindowStyle",
-            "Hidden",
-            "-Command",
-            script,
-        ])
-        .env("HC_EXE", &exe_path)
-        .env("HC_DIR", exe_dir)
-        .env("HC_ICON", &icon_loc)
-        .creation_flags(CREATE_NO_WINDOW);
-
-        for (env_key, path) in &targets {
-            cmd.env(env_key, path);
-            dirty_paths.push(path.clone());
-        }
-        let out = cmd
-            .output()
-            .map_err(|e| format!("Failed to invoke powershell.exe: {e}"))?;
-        if !out.status.success() {
-            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-            return Err(if err.is_empty() {
-                "PowerShell shortcut creation failed".to_string()
-            } else {
-                err
-            });
-        }
+    for lnk_path in targets {
+        create_windows_lnk_native(&lnk_path, &exe_path, exe_dir, &icon_target)?;
+        dirty_paths.push(lnk_path);
     }
 
     if !dirty_paths.is_empty() || force_refresh {
         dirty_paths.push(exe_path);
         notify_shell_icon_change(&dirty_paths, force_refresh);
-        if force_refresh {
-            refresh_explorer_icon_cache();
-        }
     }
     Ok(())
 }

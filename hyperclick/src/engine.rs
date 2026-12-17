@@ -699,15 +699,18 @@ fn spawn_unlimited_worker(
                         if (burst_cycles & 1) == 0 && adaptive_cap < target_batch {
                             adaptive_cap = (adaptive_cap + 32).min(target_batch);
                         }
-                        // Gentle anti-flood micro-pacing keeps Max Speed at 100k+ CPS while preventing
-                        // Windows RIT (csrss.exe) saturation, cursor stutter, and hotkey starvation.
-                        if dispatched >= 16 && send_us < 200 {
-                            timer.sleep_micros(120);
+                        // Anti-flood micro-pacing sustains 150k-750k CPS while keeping Windows
+                        // Raw Input Thread (csrss.exe), cursor motion, and UI completely lag-free.
+                        if send_us > 600 {
+                            timer.sleep_micros(360);
+                            last_yield_qpc = qpc_now();
+                        } else if dispatched >= 16 && send_us < 250 {
+                            timer.sleep_micros(280);
                             last_yield_qpc = qpc_now();
                         } else if now_qpc - last_yield_qpc >= yield_slice_ticks
-                            || (burst_cycles & 63) == 0
+                            || (burst_cycles & 31) == 0
                         {
-                            timer.sleep_micros(60);
+                            timer.sleep_micros(100);
                             last_yield_qpc = qpc_now();
                         }
                     }

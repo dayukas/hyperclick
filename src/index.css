@@ -55,26 +55,22 @@
 .hc-card-glass {
   background: linear-gradient(
     155deg,
-    rgba(27, 31, 44, 0.66) 0%,
-    rgba(13, 15, 22, 0.54) 100%
+    rgba(27, 31, 44, 0.72) 0%,
+    rgba(13, 15, 22, 0.62) 100%
   );
-  backdrop-filter: blur(24px) saturate(145%);
-  -webkit-backdrop-filter: blur(24px) saturate(145%);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   border: 1px solid rgba(255, 255, 255, 0.095);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.12),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.015),
-    0 20px 44px -22px rgba(0, 0, 0, 0.78);
+    0 16px 36px -20px rgba(0, 0, 0, 0.75);
 }
 
 .hc-card-glass:hover {
-  transform: translateY(-2px);
-  border-color: rgba(34, 211, 238, 0.25);
+  border-color: rgba(34, 211, 238, 0.28);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.17),
-    inset 0 0 0 1px rgba(34, 211, 238, 0.06),
-    0 24px 52px -20px rgba(8, 145, 178, 0.22),
-    0 18px 36px -18px rgba(0, 0, 0, 0.8);
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 18px 40px -18px rgba(8, 145, 178, 0.22);
 }
 
 .hc-card-normal {
@@ -83,7 +79,6 @@
 }
 
 .hc-card-normal:hover {
-  transform: translateY(-1px);
   border-color: #3f3f46;
 }
 
@@ -91,14 +86,14 @@
 .hc-modal-glass {
   background: linear-gradient(
     160deg,
-    rgba(24, 27, 38, 0.86) 0%,
-    rgba(12, 14, 20, 0.82) 100%
+    rgba(24, 27, 38, 0.88) 0%,
+    rgba(12, 14, 20, 0.84) 100%
   );
-  backdrop-filter: blur(28px) saturate(150%);
-  -webkit-backdrop-filter: blur(28px) saturate(150%);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.12),
-    0 28px 68px -18px rgba(0, 0, 0, 0.88);
+    0 24px 56px -16px rgba(0, 0, 0, 0.85);
 }
 
 /* Interactive buttons & inputs */

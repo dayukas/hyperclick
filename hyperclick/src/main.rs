@@ -57,6 +57,7 @@ fn main() -> eframe::Result<()> {
                 height: 64,
             })
             .with_resizable(true),
+        vsync: false,
         ..Default::default()
     };
 

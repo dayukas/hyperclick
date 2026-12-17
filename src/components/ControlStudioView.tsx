@@ -69,7 +69,7 @@ export function ControlStudioView({
 
   const [testRunning, setTestRunning] = useState(false);
   const [testClicks, setTestClicks] = useState(0);
-  const [testTimestamps, setTestTimestamps] = useState<number[]>([]);
+  const [testEvents, setTestEvents] = useState<{ t: number; n: number }[]>([]);
   const captureBtnRef = useRef<HTMLButtonElement | null>(null);
   const pickBtnRef = useRef<HTMLButtonElement | null>(null);
 
@@ -209,24 +209,38 @@ export function ControlStudioView({
     }
     const clickMultiplier =
       config.clickType === 'triple' ? 3 : config.clickType === 'double' ? 2 : 1;
-    const pulseMultiplier = (config.unlimitedAntiFreeze ? 4 : 1) * clickMultiplier;
-    const intervalMs = config.unlimitedAntiFreeze
-      ? 16
-      : config.intervalMode
-        ? Math.max(50, config.intervalMs)
-        : Math.max(16, Math.round(1000 / Math.min(config.targetCps, 60)));
+    let intervalMs: number;
+    let pulseIncrement: number;
+    if (config.intervalMode) {
+      intervalMs = Math.max(50, config.intervalMs);
+      pulseIncrement = clickMultiplier;
+    } else if (config.unlimitedAntiFreeze) {
+      intervalMs = 80;
+      pulseIncrement = 20 * clickMultiplier;
+    } else if (config.targetCps <= 12) {
+      intervalMs = Math.max(80, Math.round(1000 / Math.max(1, config.targetCps)));
+      pulseIncrement = clickMultiplier;
+    } else {
+      intervalMs = 80;
+      pulseIncrement =
+        Math.max(1, Math.round((config.targetCps * intervalMs) / 1000)) * clickMultiplier;
+    }
 
     const id = window.setInterval(() => {
       const now = performance.now();
       setTestClicks((prev) => {
-        const next = prev + pulseMultiplier;
+        const next = prev + pulseIncrement;
         if (config.clickLimitEnabled && next >= config.clickLimitCount) {
           setTestRunning(false);
           return config.clickLimitCount;
         }
         return next;
       });
-      setTestTimestamps((prev) => [...prev.filter((t) => now - t <= 1000), now].slice(-120));
+      setTestEvents((prev) => {
+        const recent = prev.filter((e) => now - e.t <= 1000);
+        recent.push({ t: now, n: pulseIncrement });
+        return recent.slice(-30);
+      });
     }, intervalMs);
 
     return () => window.clearInterval(id);
@@ -243,14 +257,13 @@ export function ControlStudioView({
 
   const liveBrowserCps = useMemo(() => {
     if (config.clickType === 'hold' && testRunning) return 0;
-    if (testTimestamps.length < 2) return testTimestamps.length;
-    const span = testTimestamps[testTimestamps.length - 1] - testTimestamps[0];
-    if (span <= 0) return testTimestamps.length;
-    const clickMultiplier =
-      config.clickType === 'triple' ? 3 : config.clickType === 'double' ? 2 : 1;
-    const multiplier = (config.unlimitedAntiFreeze ? 4 : 1) * clickMultiplier;
-    return Number((((testTimestamps.length - 1) / span) * 1000 * multiplier).toFixed(1));
-  }, [testTimestamps, config.unlimitedAntiFreeze, config.clickType, testRunning]);
+    if (testEvents.length === 0) return 0;
+    if (testEvents.length === 1) return testEvents[0].n;
+    const span = testEvents[testEvents.length - 1].t - testEvents[0].t;
+    if (span <= 0) return testEvents[0].n;
+    const totalInWindow = testEvents.slice(1).reduce((acc, e) => acc + e.n, 0);
+    return Number(((totalInWindow / span) * 1000).toFixed(1));
+  }, [testEvents, config.clickType, testRunning]);
 
   const handleToggleApp = (appLabel: string) => {
     onChange((prev) => {
@@ -278,7 +291,11 @@ export function ControlStudioView({
       }
       return next;
     });
-    setTestTimestamps((prev) => [...prev.filter((t) => now - t <= 1000), now].slice(-120));
+    setTestEvents((prev) => {
+      const recent = prev.filter((e) => now - e.t <= 1000);
+      recent.push({ t: now, n: increment });
+      return recent.slice(-30);
+    });
   };
 
   const buttonChoices: { id: ClickButton; label: string }[] = [
@@ -1329,7 +1346,7 @@ export function ControlStudioView({
                 onClick={() => {
                   setTestRunning(false);
                   setTestClicks(0);
-                  setTestTimestamps([]);
+                  setTestEvents([]);
                 }}
                 className="hc-btn inline-flex items-center gap-1 text-xs text-zinc-400 hover:text-white shrink-0"
               >
